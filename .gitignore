@@ -48,3 +48,7 @@ Thumbs.db
 
 # WSL / Ubuntu installer
 ubuntu-2404.AppxBundle
+
+# Local backups
+backend/backups/
+*.save

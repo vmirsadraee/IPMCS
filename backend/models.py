@@ -11,6 +11,8 @@ from sqlalchemy import (
     DateTime,
     Boolean,
     Date,
+    JSON,
+    text,
 )
 from datetime import datetime
 
@@ -79,6 +81,64 @@ class Project(Base):
         nullable=True,
     )
 
+    # -----------------------------------------
+    # Project Working Calendar
+    # Python weekday numbering:
+    # Monday = 0 ... Sunday = 6
+    # Saturday-Thursday working, Friday off.
+    # -----------------------------------------
+
+    working_weekdays = Column(
+        JSON,
+        nullable=False,
+        default=lambda: [0, 1, 2, 3, 5, 6],
+        server_default=text("'[0,1,2,3,5,6]'"),
+    )
+
+# =========================================
+# Project Calendar Exceptions
+# =========================================
+
+class ProjectCalendarException(Base):
+    __tablename__ = "project_calendar_exceptions"
+
+    id = Column(
+        Integer,
+        primary_key=True,
+        index=True,
+    )
+
+    project_id = Column(
+        Integer,
+        ForeignKey("projects.id"),
+        nullable=False,
+        index=True,
+    )
+
+    exception_date = Column(
+        Date,
+        nullable=False,
+    )
+
+    # True = working day
+    # False = non-working day
+    is_working_day = Column(
+        Boolean,
+        nullable=False,
+    )
+
+    name = Column(
+        String(200),
+        nullable=True,
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id",
+            "exception_date",
+            name="uq_project_calendar_exception_date",
+        ),
+    )
 
 # =========================================
 # Task
@@ -154,6 +214,10 @@ class Task(Base):
     # means the task is planned from project
     # Day 0 through Day 30.
     # -----------------------------------------
+    duration = Column(
+        Integer,
+        nullable=True,
+    )
 
     planned_start_day = Column(
         Integer,
@@ -278,6 +342,12 @@ class Task(Base):
             "OR planned_finish_day IS NULL "
             "OR planned_finish_day >= planned_start_day",
             name="ck_task_relative_schedule",
+        ),
+        
+
+                CheckConstraint(
+            "duration IS NULL OR duration >= 1",
+            name="ck_task_duration_positive",
         ),
     )
 

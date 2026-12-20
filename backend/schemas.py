@@ -349,6 +349,11 @@ class WBSTaskResponse(BaseModel):
 
     code: str
     name: str
+    planned_start: date | None = None
+    planned_finish: date | None = None
+
+    actual_start: date | None = None
+    actual_finish: date | None = None
 
     status: str
     execution_state: str

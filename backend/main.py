@@ -1407,11 +1407,11 @@ def update_task(
     else:
         new_parent_task_id = existing_task.parent_task_id
 
-        new_weight = (
-            float(task.weight)
-            if task.weight is not None
-            else old_weight
-        )
+    new_weight = (
+        float(task.weight)
+        if task.weight is not None
+        else old_weight
+    )
 
     new_include_in_progress = (
         task.include_in_progress
@@ -1536,26 +1536,17 @@ def update_task(
             task.include_in_progress
         )
 
-    if task.planned_start is not None:
-        existing_task.planned_start = (
-            task.planned_start
-        )
+    if "planned_start" in task.model_fields_set:
+        existing_task.planned_start = task.planned_start
 
-    if task.planned_finish is not None:
-        existing_task.planned_finish = (
-            task.planned_finish
-        )
+    if "planned_finish" in task.model_fields_set:
+        existing_task.planned_finish = task.planned_finish
 
-    if task.actual_start is not None:
-        existing_task.actual_start = (
-            task.actual_start
-        )
+    if "actual_start" in task.model_fields_set:
+        existing_task.actual_start = task.actual_start
 
-    if task.actual_finish is not None:
-        existing_task.actual_finish = (
-            task.actual_finish
-        )
-
+    if "actual_finish" in task.model_fields_set:
+        existing_task.actual_finish = task.actual_finish
     # -----------------------------------------
     # Update progress + history
     # -----------------------------------------
@@ -2332,6 +2323,10 @@ def get_project_wbs(
             parent_task_id=task.parent_task_id,
             code=task.code,
             name=task.name,
+            planned_start=task.planned_start,
+            planned_finish=task.planned_finish,
+            actual_start=task.actual_start,
+            actual_finish=task.actual_finish,
             status=task.status,
             execution_state=task.execution_state,
             priority=task.priority,
