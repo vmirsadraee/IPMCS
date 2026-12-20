@@ -403,6 +403,7 @@ function TaskDetails({
     priority: task.priority ?? "medium",
     progress_type: task.progress_type ?? "manual",
     include_in_progress: task.include_in_progress !== false,
+    duration: task.duration ?? "",
     planned_start: task.planned_start ?? "",
     planned_finish: task.planned_finish ?? task.planned_end ?? "",
     actual_start: task.actual_start ?? "",
@@ -438,6 +439,7 @@ function TaskDetails({
       priority: task.priority ?? "medium",
       progress_type: task.progress_type ?? "manual",
       include_in_progress: task.include_in_progress !== false,
+      duration: task.duration ?? "",
       planned_start: task.planned_start ?? "",
       planned_finish: task.planned_finish ?? task.planned_end ?? "",
       actual_start: task.actual_start ?? "",
@@ -460,6 +462,19 @@ function TaskDetails({
     try {
       const numericWeight = Number(form.weight);
       const numericProgress = Number(form.progress);
+      const duration =
+            form.duration === "" || form.duration == null
+              ? null
+              : Number(form.duration);
+
+          if (
+            duration !== null &&
+            (!Number.isInteger(duration) || duration < 1)
+          ) {
+            throw new Error(
+              "Duration must be a positive whole number of working days."
+            );
+          }
 
       if (!form.code.trim() || !form.name.trim()) {
         throw new Error("Task code and name are required.");
@@ -491,6 +506,7 @@ function TaskDetails({
         priority: form.priority,
         progress_type: form.progress_type,
         include_in_progress: form.include_in_progress,
+        duration,
         planned_start: form.planned_start || null,
         planned_finish: form.planned_finish || null,
         actual_start: form.actual_start || null,
@@ -568,9 +584,9 @@ function TaskDetails({
           value={form[name] ?? ""}
           onChange={updateField}
           disabled={saving || disabled}
-          min={type === "number" ? 0 : undefined}
-          max={type === "number" ? 100 : undefined}
-          step={type === "number" ? "0.1" : undefined}
+          min={type === "number" ? (name === "duration" ? 1 : 0) : undefined}
+          max={type === "number" && name !== "duration" ? 100 : undefined}
+          step={type === "number" ? (name === "duration" ? "1" : "0.1") : undefined}
         />
       )}
     </label>
@@ -668,6 +684,7 @@ function TaskDetails({
 
             <div className="task-details-grid">
               {[
+                ["durationWorkingDays", "Duration (working days)", task.duration],
                 ["plannedStart", "Planned Start", task.planned_start],
                 [
                   "plannedFinish",
@@ -726,6 +743,9 @@ function TaskDetails({
             {field("Weight (%)", "weight", "number")}
             {field("Progress (%)","progress","number",null,
                    form.progress_type !== "manual")}
+            {field(
+                  getTranslation(t, "durationWorkingDays", "Duration (working days)"),
+                  "duration","number" )}
             {field("Planned Start", "planned_start", "date")}
             {field("Planned Finish", "planned_finish", "date")}
             {field("Actual Start", "actual_start", "date")}

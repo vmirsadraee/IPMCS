@@ -42,6 +42,7 @@ class TaskCreate(BaseModel):
     progress_type: str = "manual"
     include_in_progress: bool = True
 
+    duration: int | None = Field(default=None, ge=1)
     planned_start: date | None = None
     planned_finish: date | None = None
 
@@ -76,6 +77,7 @@ class TaskUpdate(BaseModel):
     progress_type: str | None = None
     include_in_progress: bool | None = None
 
+    duration: int | None = Field(default=None, ge=1)
     planned_start: date | None = None
     planned_finish: date | None = None
 
@@ -112,6 +114,7 @@ class TaskResponse(BaseModel):
     progress_type: str
     include_in_progress: bool
 
+    duration: int | None = None
     planned_start: date | None = None
     planned_finish: date | None = None
 
@@ -349,6 +352,7 @@ class WBSTaskResponse(BaseModel):
 
     code: str
     name: str
+    duration: int | None = None
     planned_start: date | None = None
     planned_finish: date | None = None
 
@@ -390,6 +394,7 @@ class ProjectSetupTask(BaseModel):
     progress_type: str = "manual"
     include_in_progress: bool = True
 
+    duration: int | None = Field(default=None, ge=1)
     planned_start: date | None = None
     planned_finish: date | None = None
 

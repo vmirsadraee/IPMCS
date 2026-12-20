@@ -474,32 +474,6 @@ def refresh_successor_execution_states(
                 )
 
             # -----------------------------------------
-        # Open execution constraints
-        # -----------------------------------------
-
-        open_constraints = (
-            db.query(TaskExecutionConstraint)
-            .filter(
-                TaskExecutionConstraint.task_id == task.id,
-                TaskExecutionConstraint.status == "open",
-            )
-            .order_by(TaskExecutionConstraint.id)
-            .all()
-        )
-
-        for constraint in open_constraints:
-            blocking_reasons.append(
-                TaskBlockingReason(
-                    source="execution_constraint",
-                    constraint_id=constraint.id,
-                    constraint_type=constraint.constraint_type,
-                    constraint_status=constraint.status,
-                    reason=(
-                        f"Open execution constraint: "
-                        f"{constraint.description}"
-                    ),
-                )
-            )        
 
     return refreshed_task_ids
 # =========================================
@@ -848,6 +822,7 @@ def create_project_setup(
                     operation.include_in_progress
                 ),
 
+                duration=operation.duration,
                 planned_start=operation.planned_start,
                 planned_finish=operation.planned_finish,
 
@@ -1269,6 +1244,7 @@ def create_task(
         execution_state="not_evaluated",
         priority=task.priority,
         progress_type=task.progress_type,
+        duration=task.duration,
         planned_start=task.planned_start,
         planned_finish=task.planned_finish,
         actual_start=task.actual_start,
@@ -1535,6 +1511,8 @@ def update_task(
         existing_task.include_in_progress = (
             task.include_in_progress
         )
+
+    if "duration" in task.model_fields_set: existing_task.duration = task.duration
 
     if "planned_start" in task.model_fields_set:
         existing_task.planned_start = task.planned_start
@@ -2323,6 +2301,7 @@ def get_project_wbs(
             parent_task_id=task.parent_task_id,
             code=task.code,
             name=task.name,
+            duration=task.duration,
             planned_start=task.planned_start,
             planned_finish=task.planned_finish,
             actual_start=task.actual_start,
