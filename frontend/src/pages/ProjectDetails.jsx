@@ -747,7 +747,9 @@ function TaskDetails({
                   getTranslation(t, "durationWorkingDays", "Duration (working days)"),
                   "duration","number" )}
             {field("Planned Start", "planned_start", "date")}
-            {field("Planned Finish", "planned_finish", "date")}
+            {field("Planned Finish","planned_finish","date",null,
+                   Boolean(form.planned_start) && Number.isInteger(Number(form.duration))
+                   && Number(form.duration) > 0 )}
             {field("Actual Start", "actual_start", "date")}
             {field("Actual Finish", "actual_finish", "date")}
 

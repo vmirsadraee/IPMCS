@@ -4,6 +4,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import Base, engine, SessionLocal
 from datetime import date, datetime
+from calendar_service import calculate_finish_date
 
 from models import (
     Project,
@@ -91,6 +92,40 @@ def get_db():
         db.close()
 
 
+# =========================================
+# Resolve Planned Finish
+# =========================================
+def resolve_planned_finish(
+    planned_start: date | str | None,
+    duration: int | None,
+    planned_finish: date | str | None,
+) -> str | None:
+
+    if planned_start is None or duration is None:
+
+        if isinstance(planned_finish, date):
+            return planned_finish.isoformat()
+
+        return planned_finish
+
+    try:
+        if isinstance(planned_start, str):
+            planned_start = date.fromisoformat(
+                planned_start
+            )
+
+        finish_date = calculate_finish_date(
+            planned_start,
+            duration,
+        )
+
+        return finish_date.isoformat()
+
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid planned start or duration.",
+        ) from exc
 # =========================================
 # Calculate Task Progress - Recursive
 # =========================================
@@ -824,7 +859,11 @@ def create_project_setup(
 
                 duration=operation.duration,
                 planned_start=operation.planned_start,
-                planned_finish=operation.planned_finish,
+                planned_finish=resolve_planned_finish(
+                    operation.planned_start,
+                    operation.duration,
+                    operation.planned_finish,
+                ),
 
                 actual_start=operation.actual_start,
                 actual_finish=operation.actual_finish,
@@ -873,6 +912,9 @@ def create_project_setup(
                 "because of a database constraint."
             ),
         )
+    except HTTPException:
+        db.rollback()
+        raise
 
     except Exception:
 
@@ -1246,7 +1288,11 @@ def create_task(
         progress_type=task.progress_type,
         duration=task.duration,
         planned_start=task.planned_start,
-        planned_finish=task.planned_finish,
+        planned_finish=resolve_planned_finish(
+            task.planned_start,
+            task.duration,
+            task.planned_finish,
+        ),
         actual_start=task.actual_start,
         actual_finish=task.actual_finish,
         progress=task.progress,
@@ -1304,6 +1350,12 @@ def update_task(
     # -----------------------------------------
 
     old_progress = float(existing_task.progress)
+
+    old_schedule = (
+        existing_task.duration,
+        existing_task.planned_start,
+        existing_task.planned_finish,
+    )
 
     old_parent_task_id = existing_task.parent_task_id
     old_weight = float(existing_task.weight)
@@ -1520,8 +1572,22 @@ def update_task(
     if "planned_finish" in task.model_fields_set:
         existing_task.planned_finish = task.planned_finish
 
+    new_schedule = (
+        existing_task.duration,
+        existing_task.planned_start,
+        existing_task.planned_finish,
+    )
+
+    if new_schedule != old_schedule:
+        existing_task.planned_finish = resolve_planned_finish(
+            existing_task.planned_start,
+            existing_task.duration,
+            existing_task.planned_finish,
+        )
+
     if "actual_start" in task.model_fields_set:
         existing_task.actual_start = task.actual_start
+
 
     if "actual_finish" in task.model_fields_set:
         existing_task.actual_finish = task.actual_finish

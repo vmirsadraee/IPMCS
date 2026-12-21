@@ -1,6 +1,6 @@
 # IPMCS --- Development Status & Handoff
 
-**Last updated:** 2026-10-27\
+**Last updated:** 2026-12-21\
 **Project root:** `/mnt/c/react/ipmcs`\
 **Git branch:** `main`\
 **Remote status:** `main` tracks `origin/main`
@@ -26,66 +26,79 @@ planned work.
 
 ## 2. Current Verified Status
 
-### Diagnostics
+### Working-day calendar
 
-The latest run of `tools/check-project.sh` completed without failures.
+The simple working-day calendar is implemented and
+functionally verified.
 
-  Check                         Latest result
-  ----------------------------- -------------------------------------
-  `git diff --check`            Passed
-  Frontend lint                 Passed with 6 warnings and 0 errors
-  Frontend production build     Passed
-  Backend Python syntax check   Passed
-  Backend health endpoint       Healthy
+- Saturday through Thursday are working days.
+- Friday is a non-working day.
+- Duration represents a positive integer number of working days.
+- The start date counts as the first day if it is a working day.
+- A non-working start date is skipped during calculation.
+- Planned finish is calculated when planned start and duration
+  are both available.
+- Manual planned finish remains available when either input
+  is missing.
+- Backend remains the authoritative calculation source.
 
-Frontend production build was successful with Vite 8.2.2. These checks
-do not prove that every runtime workflow, API integration, or business
-rule is correct.
+### Latest validation --- 2026-12-21
+
+| Check | Result |
+|---|---|
+| Backend Python syntax | Passed |
+| Backend calendar integration tests | 11 of 11 passed |
+| Temporary database isolation | Passed |
+| Frontend functional calendar tests | Passed |
+| Frontend production build | Passed |
+| Git diff --check | Passed |
+
+The production build completed successfully with Vite 8.2.2
+in 1.98 seconds.
+
+The latest milestone did not include a new full lint run,
+health-endpoint check, or complete regression test.
+
+The calendar integration tests were executed against a
+temporary SQLite database, which was removed afterward.
+The test script has not yet been committed as a permanent
+automated test suite.
 
 ### Task date persistence
 
-The WBS response previously omitted task date fields. The response
-schema and WBS response builder have been updated to include
-`planned_start`, `planned_finish`, `actual_start`, and `actual_finish`.
+The WBS response includes planned and actual task dates.
+The earlier actual_finish persistence test for task 54
+passed on 2026-10-27.
 
-A functional test passed for one case: - Project ID: `3` - Task ID:
-`54` - Task code: `t-002-3-concreet` - Task name: `concreet` -
-`actual_finish` was set to `2026-10-30`. - The WBS API returned the
-updated value. - After closing and reopening Task Details, the date
-remained visible.
-
-This verifies that specific date workflow only. Other date combinations,
-clearing an existing date, and broader Schedule behavior have not been
-verified.
+The current milestone additionally verifies planned-date
+calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-The latest known working-tree state contains these modified tracked
-files:
+The last confirmed committed and pushed checkpoint was:
 
--   `backend/main.py`
--   `backend/schemas.py`
--   `docs/DEVELOPMENT_STATUS.md`
--   `frontend/src/pages/ProjectDetails.css`
--   `frontend/src/pages/ProjectDetails.jsx`
+- Commit: `db11f47`
+- Message: Implement working day duration and fix successor
+  readiness error.
 
-Known untracked paths:
+The current milestone includes changes to:
 
--   `backend/backups/`
--   `backend/main.py.save`
--   `backend/schemas.py.save`
--   `tools/` (includes `tools/check-project.sh`)
+- `backend/main.py`
+- `frontend/src/pages/ProjectDetails.jsx`
+- `docs/DEVELOPMENT_STATUS.md`
 
-This is the last reported state; run `git status --short --branch`
-before any staging or commit because the repository may have changed
-since this document was updated.
+The current calendar integration milestone is implemented
+and tested, but its commit and push are not yet confirmed.
 
-**Git safety rules:** - Do not use `git add .`. - Do not stage backup
-files or `.save` files. - Do not delete backups or restore tracked files
-without explicit review. - No new commit or push has been confirmed for
-the current changes. - The previously recorded commit was `352988a`
-(`Add task execution constraints`); verify current history rather than
-assuming it is still `HEAD`.
+Run `git status --short --branch` before staging.
+
+### Git safety rules
+
+- Do not use `git add .`.
+- Stage only explicitly reviewed files.
+- Do not stage database files, backups, or temporary files.
+- Do not delete backups without explicit review.
+- Verify the commit and remote status after pushing.
 
 ## 4. Current Implementation Context
 
@@ -100,20 +113,42 @@ investigation proves a change is needed.
 
 ### WBS and Task Details
 
-`frontend/src/pages/ProjectDetails.jsx` is the main current review
-target. The current diff is large and requires a focused review for
-accidental deletions, duplicated logic, and regressions before
-committing. `frontend/src/pages/ProjectDetails.css` also has a
-substantial associated diff.
+`frontend/src/pages/ProjectDetails.jsx` remains the main
+Project Details component.
 
-Task Details includes editable task properties, including status,
-progress type, weight, notes, and planned/actual dates. The frontend
-saves through `PUT /api/tasks/{task_id}` and refreshes WBS/project
-progress after a successful update.
+Task Details supports editing task properties, planned
+and actual dates, and working-day duration.
 
-The Schedule tab is still a placeholder for a fuller schedule-management
-workflow. Date fields currently appear in Task Details; do not describe
-the Schedule tab as fully implemented.
+When planned start and a valid positive integer duration
+are present, the Planned Finish input is disabled.
+
+Removing duration or planned start enables manual entry.
+
+The backend calculates planned finish after Save.
+Live calculation before Save is not implemented.
+
+The Schedule tab remains incomplete and is not a full
+schedule-management or CPM interface.
+
+Future component decomposition should be incremental
+and preserve existing behavior.
+
+### Working-day calendar implementation
+
+- `backend/calendar_service.py` contains the working-day
+  calculation functions.
+- `backend/schemas.py` exposes duration through task schemas.
+- `backend/main.py` integrates planned-finish calculation
+  into task creation, project setup, and task updates.
+- `resolve_planned_finish` accepts date objects and ISO
+  date strings and returns an ISO date string or None.
+- Existing SQLAlchemy date columns remain String(10).
+- No database migration was required for this milestone.
+- The successor readiness error caused by an undefined
+  blocking_reasons variable was fixed in commit db11f47.
+
+The simple calendar does not implement public holidays,
+individual task calendars, or CPM network calculations.
 
 ### Execution constraints
 
@@ -146,9 +181,9 @@ history, duplicate task/date validation, and retention of the opening
 baseline, as recorded in earlier development checkpoints. Verify current
 integration before changing this area.
 
-## 5. Latest Frontend Lint Warnings
+## 5. Historical Frontend Lint Warnings
 
-The latest lint run reported six warnings and no errors:
+The lint run recorded on 2026-10-27 reported six warnings and no errors. Lint was not rerun for the 2026-12-21 milestone:
 
 1.  `src/pages/Projects.jsx:45` --- state update initiated by an effect.
 2.  `src/context/LanguageContext.jsx:204` --- mixed component and
@@ -169,51 +204,35 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-### Step 1 --- Review the frontend diff
+### Immediate objective
 
-Review `frontend/src/pages/ProjectDetails.jsx` and
-`frontend/src/pages/ProjectDetails.css`. Focus on: - Accidental deletion
-or duplication of JSX and handlers. - Task edit/save behavior and
-selected-task refresh. - Child-task creation and WBS branch expansion. -
-WBS and project-progress refresh after relevant operations. -
-Execution-constraint creation and status updates. - Whether the large
-diff includes unrelated changes. - The two `ProjectDetails.jsx` lint
-warnings, without unrelated refactoring.
+Review and commit the completed simple working-day
+calendar milestone.
 
-Do not rewrite the whole component. Compare the diff with the current
-implementation and Git history where useful, and preserve known working
-behavior.
+1. Review the final code and documentation diff.
+2. Confirm that only intended files are modified.
+3. Stage the three reviewed files explicitly.
+4. Commit the tested milestone.
+5. Push and verify the remote repository status.
 
-### Step 2 --- Run targeted functional tests
+### Subsequent development
 
-After reviewing the diff, test the affected workflows in the running
-application: - Edit and save ordinary task fields. - Edit and save
-planned and actual dates. - Reopen Task Details and verify the saved
-values. - Create a child task and verify the WBS selection/expansion
-behavior. - Add an execution constraint and change its status. - Confirm
-WBS and project progress refresh appropriately.
+Select one focused objective after the milestone is
+committed and pushed.
 
-The `actual_finish` persistence case for task `54` has already passed;
-do not repeat it unless the code changes or a regression is suspected.
-Record untested cases honestly.
+Potential future objectives include:
 
-### Step 3 --- Re-run checks when justified
+- Permanent automated calendar integration tests.
+- Incremental decomposition of ProjectDetails.jsx.
+- Further development of the Schedule interface.
+- Review of remaining execution and data-integrity issues.
 
-Use `bash tools/check-project.sh` after relevant code changes or after
-the focused review. The latest run passed all checks with six lint
-warnings and no errors. Avoid repeating the same diagnostics without a
-code change or a specific reason.
+Public holidays, special calendars, and CPM calculations
+are deferred. Do not begin these features without agreement
+on the next development objective.
 
-### Step 4 --- Review and commit a stable milestone
-
-Only after code review and relevant functional tests: 1. Review
-`git diff --check` and `git diff --stat`. 2. Inspect the final diff. 3.
-Stage explicitly selected intended files. 4. Exclude `backend/backups/`,
-`backend/main.py.save`, and `backend/schemas.py.save`. 5. Commit only if
-the selected changes form a coherent, tested milestone. 6. Verify the
-commit, then push only when appropriate.
-
-Do not commit or push prematurely.
+Avoid repeating completed calendar tests unless relevant
+code changes or a regression is suspected.
 
 ## 7. Development Direction
 
@@ -392,3 +411,61 @@ Review the large `ProjectDetails.jsx` and CSS diffs for unintended
 deletions or unrelated changes, then test the affected workflows.
 Preserve all working changes, keep backups out of Git, and update this
 document only with verified outcomes.
+
+
+## 13. Historical Handoff --- 2026-12-21
+
+### Simple working-day calendar
+
+Implemented and functionally verified:
+
+- Working days: Saturday through Thursday.
+- Weekly non-working day: Friday.
+- Working-day duration exposed through task APIs and WBS.
+- Automatic planned-finish calculation.
+- Recalculation when scheduling inputs change.
+- Manual finish when required calculation inputs are absent.
+- ISO date conversion between API schemas and database fields.
+- Conditional disabling of Planned Finish in Task Details.
+
+### Backend integration tests
+
+All eleven scenarios passed:
+
+1. Create task.
+2. Change duration.
+3. Change planned start.
+4. Start on Friday.
+5. Automatic finish takes precedence over manual finish.
+6. Progress-only update.
+7. Clear duration.
+8. Manual finish without duration.
+9. Reject invalid duration.
+10. Project setup.
+11. Date overflow and transaction rollback.
+
+Database isolation was verified, and the temporary
+SQLite database was removed after testing.
+
+### Frontend verification
+
+The user confirmed successful functional testing of
+the calendar behavior in Task Details.
+
+Production build passed using Vite 8.2.2 in 1.98 seconds.
+
+### Remaining limitations
+
+- No live finish-date preview before Save.
+- No public-holiday calendar.
+- No individual task calendar.
+- No CPM network calculation.
+- No permanent automated calendar test file yet.
+- No full regression or new lint run for this milestone.
+
+### Git status at handoff
+
+The preceding confirmed commit was db11f47.
+
+The new calendar integration and documentation changes
+are awaiting final review, commit, and push.
