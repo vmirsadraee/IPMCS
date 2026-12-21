@@ -47,22 +47,36 @@ functionally verified.
 | Check | Result |
 |---|---|
 | Backend Python syntax | Passed |
-| Backend calendar integration tests | 11 of 11 passed |
-| Temporary database isolation | Passed |
-| Frontend functional calendar tests | Passed |
-| Frontend production build | Passed |
-| Git diff --check | Passed |
+| OpenAPI contract | Identical to a30f528 (33 operations) |
+| API regression suite | All four tests passed before and after |
+| Temporary SQLite database isolation | Passed |
+| Frontend production build | Passed before and after |
+| Frontend lint | Six existing warnings, no errors or new warnings |
+| Browser functional comparison | Passed; identical visible text at nine checkpoints |
 
-The production build completed successfully with Vite 8.2.2
-in 1.98 seconds.
+The regression suite exercises all 33 API operations, including
+calendar scenarios, WBS and progress, readiness/dependencies and
+constraints, quantities, execution reports and correction history.
+The original and refactored implementations were tested in independent
+temporary SQLite databases; no real project data was used.
 
-The latest milestone did not include a new full lint run,
-health-endpoint check, or complete regression test.
+Run the permanent test suite with the existing backend environment:
 
-The calendar integration tests were executed against a
-temporary SQLite database, which was removed afterward.
-The test script has not yet been committed as a permanent
-automated test suite.
+```bash
+cd /mnt/c/react/ipmcs/backend
+source .venv/bin/activate
+python tests/test_api_regression.py
+```
+
+The FastAPI TestClient requires its compatible HTTP client package
+(httpx2 for the environment used in this milestone).
+
+The browser smoke test covered tab navigation, WBS expansion/collapse,
+task details, duration editing and finish calculation, canceling edits,
+creating/resolving constraints, and creating a child task. It compared
+visible text before and after the refactor. The CSS build output was
+unchanged. This is targeted regression coverage, not exhaustive testing
+of every workflow, browser, or viewport.
 
 ### Task date persistence
 
@@ -75,22 +89,10 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-The last confirmed committed and pushed checkpoint was:
-
-- Commit: `db11f47`
-- Message: Implement working day duration and fix successor
-  readiness error.
-
-The current milestone includes changes to:
-
-- `backend/main.py`
-- `frontend/src/pages/ProjectDetails.jsx`
-- `docs/DEVELOPMENT_STATUS.md`
-
-The current calendar integration milestone is implemented
-and tested, but its commit and push are not yet confirmed.
-
-Run `git status --short --branch` before staging.
+The verified base checkpoint on main is `a30f528`
+(Integrate automatic planned finish calculation using working calendar).
+The subsequent modularization is a single proposed refactor milestone.
+Review its Git status and pull request before applying it to main.
 
 ### Git safety rules
 
@@ -130,16 +132,44 @@ Live calculation before Save is not implemented.
 The Schedule tab remains incomplete and is not a full
 schedule-management or CPM interface.
 
-Future component decomposition should be incremental
-and preserve existing behavior.
+The page is now a coordinator for shared project data, navigation,
+selection, expansion state and refresh callbacks. Related UI is grouped
+in `frontend/src/pages/project-details/`:
+
+- `WBSSection.jsx`: WBS section, recursive task rows and child-task form.
+- `TaskDetails.jsx`: task details, edit/save behavior and execution constraints.
+- `ProjectSummaryTabs.jsx`: Overview and existing placeholder tabs.
+- `utils.js`: the two shared translation/progress helpers.
+
+The existing `ProjectDetails.css` and `TaskExecutionReports.jsx` are
+unchanged. No one-file-per-field or one-file-per-placeholder split is
+needed. The largest module remains roughly 1,000 physical lines, with
+about 800 nonblank lines, to keep closely related WBS behavior together.
+
+### Backend module boundaries
+
+- `main.py`: app initialization, CORS, table initialization, root/health
+  endpoints, and APIRouter registration.
+- `project_routes.py`: projects, setup, dashboard, project progress and WBS.
+- `task_routes.py`: task listing, creation, editing, progress history and weight validation.
+- `readiness_routes.py`: task dependencies, readiness and execution constraints.
+- `execution_routes.py`: quantities, quantity history and execution reporting.
+- `task_service.py`: shared calculations for progress, readiness,
+  dependency cycles and planned finish.
+- `database.py`: existing engine and session factory, plus the shared
+  `get_db` dependency; `main.get_db` remains available for test overrides.
+
+The existing startup command (`uvicorn main:app`), API URLs, request and
+response schemas, models, migrations, and database URL are unchanged.
+No database migration is needed.
 
 ### Working-day calendar implementation
 
 - `backend/calendar_service.py` contains the working-day
   calculation functions.
 - `backend/schemas.py` exposes duration through task schemas.
-- `backend/main.py` integrates planned-finish calculation
-  into task creation, project setup, and task updates.
+- `backend/task_service.py` provides the planned-finish adapter.
+  `project_routes.py` and `task_routes.py` use it in the same API workflows.
 - `resolve_planned_finish` accepts date objects and ISO
   date strings and returns an ISO date string or None.
 - Existing SQLAlchemy date columns remain String(10).
@@ -183,7 +213,7 @@ integration before changing this area.
 
 ## 5. Historical Frontend Lint Warnings
 
-The lint run recorded on 2026-10-27 reported six warnings and no errors. Lint was not rerun for the 2026-12-21 milestone:
+The lint run recorded on 2026-10-27 reported six warnings and no errors. The modularization milestone reran lint and confirmed the same six warnings; two now point to project-details/TaskDetails.jsx:
 
 1.  `src/pages/Projects.jsx:45` --- state update initiated by an effect.
 2.  `src/context/LanguageContext.jsx:204` --- mixed component and
@@ -204,35 +234,16 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-### Immediate objective
+Review the tested modularization pull request and confirm the local
+environment still satisfies the same smoke tests before merging to main.
+Keep the existing behavioral baseline stable.
 
-Review and commit the completed simple working-day
-calendar milestone.
-
-1. Review the final code and documentation diff.
-2. Confirm that only intended files are modified.
-3. Stage the three reviewed files explicitly.
-4. Commit the tested milestone.
-5. Push and verify the remote repository status.
-
-### Subsequent development
-
-Select one focused objective after the milestone is
-committed and pushed.
-
-Potential future objectives include:
-
-- Permanent automated calendar integration tests.
-- Incremental decomposition of ProjectDetails.jsx.
-- Further development of the Schedule interface.
-- Review of remaining execution and data-integrity issues.
-
-Public holidays, special calendars, and CPM calculations
-are deferred. Do not begin these features without agreement
-on the next development objective.
-
-Avoid repeating completed calendar tests unless relevant
-code changes or a regression is suspected.
+Future objectives should be selected one at a time. Potential
+objectives include addressing known execution/data-integrity issues,
+improving test coverage, and developing the Schedule interface.
+Public holidays, special calendars and CPM remain deferred until agreed.
+Avoid splitting modules further unless a new distinct responsibility
+or measurable maintenance problem justifies it.
 
 ## 7. Development Direction
 
@@ -469,3 +480,27 @@ The preceding confirmed commit was db11f47.
 
 The new calendar integration and documentation changes
 are awaiting final review, commit, and push.
+
+
+## 14. Historical Handoff --- 2026-12-21
+
+### Balanced frontend and backend modularization
+
+Base: a30f528. The refactor is a single coherent change on a separate
+review branch. No new user-facing feature or database change is included.
+
+Before: main.py (3,309 lines) and ProjectDetails.jsx (3,031 lines).
+After: main.py (63 lines) and ProjectDetails.jsx (814 lines), supported
+by five backend modules and four project-details frontend modules.
+All 43 functions from the original main.py have identical Python ASTs
+after normalizing only the app/router decorator name.
+
+Verified: the OpenAPI document is identical; the permanent API tests
+passed on both versions; both production builds and lint runs passed
+with the same six existing warnings; Chromium smoke tests passed on
+both versions with matching visible text at nine checkpoints.
+
+Limitations: some pre-existing Python deprecation warnings, the six
+frontend lint warnings, and existing scheduling/legacy date behavior
+are intentionally unchanged. No complete visual comparison across
+all devices or exhaustive regression test was performed.
