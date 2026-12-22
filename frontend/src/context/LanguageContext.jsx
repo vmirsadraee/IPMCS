@@ -47,6 +47,8 @@ const translations = {
     id: "ID",
     code: "Code",
     projectName: "Project Name",
+    projectStartDate: "Project Start Date (calendar reference)",
+    projectStartDateHint: "Optional until the actual start is known. Changing this date does not move existing activity dates.",
     description: "Description",
     status: "Status",
 
@@ -130,6 +132,8 @@ const translations = {
     id: "شناسه",
     code: "کد پروژه",
     projectName: "نام پروژه",
+    projectStartDate: "تاریخ شروع واقعی پروژه (مبنای تقویم)",
+    projectStartDateHint: "تا مشخص شدن تاریخ شروع واقعی اختیاری است. تغییر آن تاریخ‌های موجود فعالیت‌ها را جابه‌جا نمی‌کند.",
     description: "توضیحات",
     status: "وضعیت",
 

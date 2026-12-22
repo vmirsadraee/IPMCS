@@ -33,6 +33,7 @@ function ProjectSetupWizard({ onProjectCreated, onCancel }) {
     code: "",
     name: "",
     description: "",
+    start_date: "",
     status: "planning",
   });
 
@@ -349,7 +350,10 @@ function ProjectSetupWizard({ onProjectCreated, onCancel }) {
    * =====================================================
    */
 
-  const handleNext = () => {
+  const handleNext = (event) => {
+    // Do not submit when Next changes into the final submit button.
+    event.preventDefault();
+
     if (!validateCurrentStep()) {
       return;
     }
@@ -453,6 +457,7 @@ function ProjectSetupWizard({ onProjectCreated, onCancel }) {
               name: formData.name.trim(),
               description:
                 formData.description.trim() || null,
+              start_date: formData.start_date || null,
 
               // New projects always start in Planning.
               status: "planning",
@@ -903,6 +908,22 @@ function ProjectSetupWizard({ onProjectCreated, onCancel }) {
                   )}
                 />
 
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="wizard-start-date">
+                  {t("projectStartDate")}
+                </label>
+                <input
+                  id="wizard-start-date"
+                  name="start_date"
+                  type="date"
+                  dir="ltr"
+                  value={formData.start_date}
+                  onChange={handleChange}
+                  disabled={saving}
+                />
+                <small>{t("projectStartDateHint")}</small>
               </div>
 
               <div className="form-group">
@@ -1411,6 +1432,11 @@ function ProjectSetupWizard({ onProjectCreated, onCancel }) {
 
                 </strong>
 
+              </div>
+
+              <div className="project-wizard-review-item">
+                <span>{t("projectStartDate")}</span>
+                <strong dir="ltr">{formData.start_date || "—"}</strong>
               </div>
 
               <div className="project-wizard-review-item project-wizard-review-full">

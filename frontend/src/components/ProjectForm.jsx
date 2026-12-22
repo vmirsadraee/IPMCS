@@ -14,6 +14,7 @@ function ProjectForm({
     code: "",
     name: "",
     description: "",
+    start_date: "",
     status: "planning",
   });
 
@@ -26,6 +27,7 @@ function ProjectForm({
         code: project.code || "",
         name: project.name || "",
         description: project.description || "",
+        start_date: project.start_date ?? "",
         status: project.status || "planning",
       });
     } else {
@@ -33,6 +35,7 @@ function ProjectForm({
         code: "",
         name: "",
         description: "",
+        start_date: "",
         status: "planning",
       });
     }
@@ -64,7 +67,7 @@ function ProjectForm({
 
       const payload = {
         ...formData,
-
+        start_date: formData.start_date || null,
         // New projects must always start in Planning.
         status: project ? formData.status : "planning",
       };
@@ -173,6 +176,22 @@ function ProjectForm({
               rows="4"
               placeholder={t("description")}
             />
+          </div>
+
+          <div className="form-group">
+            <label htmlFor="start_date">
+              {t("projectStartDate")}
+            </label>
+            <input
+              id="start_date"
+              name="start_date"
+              type="date"
+              dir="ltr"
+              value={formData.start_date}
+              onChange={handleChange}
+              disabled={saving}
+            />
+            <small>{t("projectStartDateHint")}</small>
           </div>
 
           <div className="form-group">

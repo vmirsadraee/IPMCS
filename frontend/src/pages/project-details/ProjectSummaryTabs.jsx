@@ -91,6 +91,11 @@ export default function ProjectSummaryTabs({
 
                 </div>
 
+                <div className="project-detail-item">
+                  <span>{t("projectStartDate")}</span>
+                  <strong dir="ltr">{project.start_date || "—"}</strong>
+                </div>
+
 
                 <div className="project-detail-item">
 

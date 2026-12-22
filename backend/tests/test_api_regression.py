@@ -99,6 +99,97 @@ class APIRegressionTests(unittest.TestCase):
         with self.SessionLocal() as db:
             self.assertEqual(db.query(self.Project).filter_by(code="ROLLBACK").count(), 0)
 
+    def test_project_calendar_reference(self):
+        from datetime import date
+
+        self.assertIsNone(self.project("NO-ANCHOR")["start_date"])
+        payload = {"code": "ANCHOR", "name": "Calendar reference"}
+        project = self.request("POST", "/api/projects", {
+            **payload, "start_date": "2026-12-17",
+        })
+        pid = project["id"]
+        url = f"/api/projects/{pid}"
+        self.assertEqual(project["start_date"], "2026-12-17")
+        task = self.task(
+            pid, "T01", planned_start="2026-12-17", duration=3,
+            actual_start="2026-12-17",
+        )
+        with self.SessionLocal() as db:
+            row = db.get(self.Task, task["id"])
+            row.planned_start_day = 0
+            row.planned_finish_day = 2
+            db.commit()
+        before = self.request("GET", url + "/wbs")
+        # Old clients omit start_date. Explicit null clears it instead.
+        project = self.request("PUT", url, payload)
+        self.assertEqual(project["start_date"], "2026-12-17")
+        project = self.request("PUT", url, {
+            **payload, "start_date": "2026-12-18",
+        })
+        self.assertEqual(project["start_date"], "2026-12-18")
+        self.request("PUT", url, {**payload, "start_date": "2026-02-30"}, 422)
+        persisted = next(
+            row for row in self.request("GET", "/api/projects")
+            if row["id"] == pid
+        )
+        self.assertEqual(persisted["start_date"], "2026-12-18")
+        self.assertEqual(self.request("GET", url + "/wbs"), before)
+        with self.SessionLocal() as db:
+            self.assertEqual(db.get(self.Project, pid).start_date, date(2026, 12, 18))
+            row = db.get(self.Task, task["id"])
+            self.assertEqual((row.planned_start_day, row.planned_finish_day), (0, 2))
+            self.assertEqual(row.actual_start, "2026-12-17")
+            self.assertEqual(row.planned_finish, "2026-12-20")
+        project = self.request("PUT", url, {**payload, "start_date": None})
+        self.assertIsNone(project["start_date"])
+        self.assertEqual(self.request("GET", url + "/wbs"), before)
+        for code, start in [("SETUP-ANCHOR", "2026-12-19"), ("SETUP-NO-ANCHOR", None)]:
+            project = self.request("POST", "/api/projects/setup", {
+                "project": {"code": code, "name": code, "start_date": start},
+                "main_operations": [{"code": "OP01", "name": "Operation", "weight": 100}],
+            })
+            self.assertEqual(project["start_date"], start)
+            with self.SessionLocal() as db:
+                self.assertEqual(
+                    db.get(self.Project, project["id"]).start_date,
+                    date.fromisoformat(start) if start else None,
+                )
+
+    def test_relative_working_day_conversions(self):
+        from datetime import date, timedelta
+        from calendar_service import (
+            DEFAULT_WORKING_WEEKDAYS, calculate_finish_date,
+            date_from_working_day_offset, working_day_offset_from_date,
+        )
+
+        start = date(2026, 12, 17)  # Thursday
+        for offset, expected in [(0, 17), (1, 19), (2, 20), (6, 24)]:
+            self.assertEqual(
+                date_from_working_day_offset(start, offset), date(2026, 12, expected)
+            )
+        self.assertEqual(
+            date_from_working_day_offset(start + timedelta(days=1), 0),
+            date(2026, 12, 19),
+        )
+        for days in (DEFAULT_WORKING_WEEKDAYS, (0, 2), tuple(range(7))):
+            for shift in range(7):
+                anchor = start + timedelta(days=shift)
+                for offset in (0, 1, 2, 6, 7, 42, 365):
+                    with self.subTest(days=days, shift=shift, offset=offset):
+                        result = date_from_working_day_offset(anchor, offset, days)
+                        self.assertEqual(result, calculate_finish_date(anchor, offset + 1, days))
+                        self.assertEqual(working_day_offset_from_date(anchor, result, days), offset)
+        for invalid in (-1, 2.5, True):
+            with self.assertRaises(ValueError):
+                date_from_working_day_offset(start, invalid)
+        for invalid in (date(2026, 12, 16), date(2026, 12, 18)):
+            with self.assertRaises(ValueError):
+                working_day_offset_from_date(start, invalid)
+        with self.assertRaises(ValueError):
+            date_from_working_day_offset(start, 0, ())
+        with self.assertRaises(OverflowError):
+            date_from_working_day_offset(date.max, 1)
+
     def test_projects_wbs_and_progress(self):
         self.assertEqual(self.request("GET", "/api/health")["status"], "healthy")
         self.assertEqual(self.request("GET", "/")["status"], "ok")

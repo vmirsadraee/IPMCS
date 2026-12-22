@@ -11,6 +11,7 @@ class ProjectCreate(BaseModel):
     name: str
     description: str | None = None
     status: str = "planning"
+    start_date: date | None = None
 
 
 class ProjectResponse(BaseModel):
@@ -19,6 +20,7 @@ class ProjectResponse(BaseModel):
     name: str
     description: str | None = None
     status: str
+    start_date: date | None = None
 
     class Config:
         from_attributes = True

@@ -147,6 +147,7 @@ def create_project(
         name=project.name.strip(),
         description=project.description,
         status=project.status,
+        start_date=project.start_date,
     )
 
     db.add(new_project)
@@ -319,6 +320,7 @@ def create_project_setup(
             name=project_name,
             description=setup.project.description,
             status="planning",
+            start_date=setup.project.start_date,
         )
 
         db.add(new_project)
@@ -478,6 +480,10 @@ def update_project(
     existing_project.name = project.name.strip()
     existing_project.description = project.description
     existing_project.status = project.status
+
+    # Legacy clients may omit the new field; only explicit null clears it.
+    if "start_date" in project.model_fields_set:
+        existing_project.start_date = project.start_date
 
     try:
         db.commit()

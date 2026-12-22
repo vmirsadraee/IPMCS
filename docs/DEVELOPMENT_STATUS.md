@@ -1,6 +1,6 @@
 # IPMCS --- Development Status & Handoff
 
-**Last updated:** 2026-12-21\
+**Last updated:** 2026-12-22\
 **Project root:** `/mnt/c/react/ipmcs`\
 **Git branch:** `main`\
 **Remote status:** `main` tracks `origin/main`
@@ -42,7 +42,49 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
-### Latest validation --- 2026-12-21
+### Project calendar reference --- 2026-12-22
+
+Project start_date is optional and now available in the project API,
+setup wizard (including review), edit form and Overview. The database
+column already exists in the model; no new migration is needed for an
+up-to-date schema. The local user's actual database schema has not been
+independently inspected.
+
+- A project may be prepared without an actual start date.
+- Setting, changing or clearing the reference does not change legacy
+  planned/actual activity dates or stored relative-day fields.
+- Day 0 means the first working day on or after the recorded reference
+  date. The reference itself remains the date entered, even on Friday.
+- calendar_service.py now provides both zero-based working-day offset
+  conversion and its inverse; the reverse conversion rejects dates
+  before the reference or on a non-working day.
+- Conversion helpers accept a working-week definition, but special
+  calendars, holiday exceptions, relative task scheduling, and CPM
+  are not activated in this milestone.
+- Project date display and entry use the existing Gregorian/ISO date
+  convention. Jalali entry/display is not part of this milestone.
+- Legacy clients omitting start_date in a project update retain the
+  previous value; explicit null clears it.
+- A wizard Next click now prevents implicit form submission when it
+  becomes the final Create Project button.
+
+Validation in an isolated copy of the confirmed base 4c24baa:
+
+| Check | Result |
+|---|---|
+| Backend Python syntax | Passed |
+| Permanent API regression suite | All six tests passed |
+| Relative day conversion | Round trips across working weeks and offsets, invalid dates/offsets and overflow passed |
+| Project reference API | Create, update, omit, clear, invalid date, setup and preservation of task dates passed |
+| Frontend production build | Passed |
+| Frontend lint | Six existing warnings, no errors or new warnings |
+| Browser smoke test | Edit/reopen/clear, wizard review and explicit create, Overview, Persian label and task date preservation passed |
+
+Both API and browser tests used temporary SQLite databases. The patch
+is prepared for local review and application; not yet committed or
+pushed. These are targeted tests, not exhaustive regression coverage.
+
+### Modularization validation --- 2026-12-21
 
 | Check | Result |
 |---|---|
@@ -89,10 +131,10 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-The verified base checkpoint on main is `a30f528`
-(Integrate automatic planned finish calculation using working calendar).
-The subsequent modularization is a single proposed refactor milestone.
-Review its Git status and pull request before applying it to main.
+The last confirmed committed and pushed checkpoint on main is
+`4c24baa` (Refactor backend routes and project details into cohesive
+modules). The new project calendar-reference patch is based on that
+checkpoint; verify local Git status before applying or staging.
 
 ### Git safety rules
 
@@ -159,9 +201,11 @@ about 800 nonblank lines, to keep closely related WBS behavior together.
 - `database.py`: existing engine and session factory, plus the shared
   `get_db` dependency; `main.get_db` remains available for test overrides.
 
-The existing startup command (`uvicorn main:app`), API URLs, request and
-response schemas, models, migrations, and database URL are unchanged.
-No database migration is needed.
+The modularization preserved the startup command (`uvicorn main:app`),
+API URLs, request and response schemas, models, migrations, and database
+URL. The subsequent calendar-reference milestone adds only the optional
+project start_date field to API schemas; existing models and migrations
+are unchanged.
 
 ### Working-day calendar implementation
 
@@ -234,16 +278,17 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Review the tested modularization pull request and confirm the local
-environment still satisfies the same smoke tests before merging to main.
-Keep the existing behavioral baseline stable.
+Apply and locally verify the calendar-reference patch, then review and
+commit the tested changes. The next proposed objective is a read-only
+Schedule table, showing WBS context, working duration, planned/actual
+dates and relative-day information without silently changing existing
+data. Agree on the relative scheduling rules before making these
+fields editable or automatically recalculating activity dates.
 
-Future objectives should be selected one at a time. Potential
-objectives include addressing known execution/data-integrity issues,
-improving test coverage, and developing the Schedule interface.
-Public holidays, special calendars and CPM remain deferred until agreed.
-Avoid splitting modules further unless a new distinct responsibility
-or measurable maintenance problem justifies it.
+Future objectives should be selected one at a time. Public holidays,
+special calendars, CPM, Gantt and schedule baselines remain deferred
+until agreed. Avoid splitting modules further unless a distinct
+responsibility or measurable maintenance problem justifies it.
 
 ## 7. Development Direction
 
