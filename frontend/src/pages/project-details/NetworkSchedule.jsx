@@ -1,19 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { visibleRows } from "./utils";
-
-const API = "http://127.0.0.1:8000/api";
-
-async function readResponse(response) {
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${response.status}`);
-  }
-  return data;
-}
-
-async function fetchNetwork(projectId, signal) {
-  return readResponse(await fetch(`${API}/projects/${projectId}/network-schedule`, { signal }));
-}
+import {
+  visibleRows, SCHEDULE_API as API, readScheduleResponse as readResponse,
+  fetchNetworkSchedule as fetchNetwork,
+} from "./utils";
 
 function NetworkDay({ row, field }) {
   return (

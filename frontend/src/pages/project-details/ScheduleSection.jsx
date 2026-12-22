@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { progressIssue, scheduleIssue, visibleRows } from "./utils";
 import NetworkSchedule from "./NetworkSchedule";
+import GanttSchedule from "./GanttSchedule";
 
 // The API owns the day calculation. Never replace a stored value with
 // a projection, and never write either value back when displaying it.
@@ -45,9 +46,14 @@ export default function ScheduleSection({
         <button type="button" aria-pressed={mode === "network"} onClick={() => setMode("network")}>
           {t("networkCPM")}
         </button>
+        <button type="button" aria-pressed={mode === "gantt"} onClick={() => setMode("gantt")}>
+          {t("ganttTitle")}
+        </button>
       </div>
       {mode === "network" ? (
         <NetworkSchedule key={projectId} {...{t, tasks, projectId, expandedTasks, toggleTask, onChanged}} />
+      ) : mode === "gantt" ? (
+        <GanttSchedule key={projectId} {...{t, tasks, projectId, expandedTasks, toggleTask}} />
       ) : <>
       <div className="schedule-reference">
         <strong>{t("scheduleReference")}</strong>

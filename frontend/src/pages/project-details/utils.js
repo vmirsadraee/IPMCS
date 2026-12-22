@@ -70,3 +70,18 @@ export function visibleRows(tasks, expandedTasks = null) {
 
   return rows;
 }
+
+
+export const SCHEDULE_API = "http://127.0.0.1:8000/api";
+
+export async function readScheduleResponse(response) {
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(typeof data.detail === "string" ? data.detail : `HTTP ${response.status}`);
+  }
+  return data;
+}
+
+export async function fetchNetworkSchedule(projectId, signal) {
+  return readScheduleResponse(await fetch(`${SCHEDULE_API}/projects/${projectId}/network-schedule`, { signal }));
+}

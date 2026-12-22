@@ -42,6 +42,60 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
+### Interactive cellular Gantt --- 2026-12-22
+
+Prepared against the verified GitHub main checkpoint `043e497`, after
+the user confirmed all sixteen API regression groups and the production
+build for the CPM milestone. The Schedule tab has a third Gantt mode,
+alongside the unchanged recorded-plan table and CPM relationship
+editor. The Gantt is read-only and shares WBS expansion state.
+
+- Choose recorded calendar dates or the CPM earliest-schedule preview.
+  Neither source overwrites the other. The recorded chart uses valid
+  stored/derived absolute dates, never assumes that unanchored stored
+  relative offsets are calendar dates. Unplottable rows remain in the
+  hierarchy with a diagnostic; the recorded table retains the offsets.
+- A calendar axis shows inclusive date spans including Fridays (marked
+  when zoom permits); duration remains working-day duration. CPM also
+  supports a zero-based working-day axis and automatically falls back
+  to it when projected calendar dates are unavailable. Calendar actuals
+  are not drawn on this relative axis.
+- Planned and actual date spans have separate lanes. A single valid
+  boundary is a diamond marker, not a guessed duration. Invalid/partial
+  ranges are not silently extrapolated. Physical progress remains a
+  separate percentage and indicator in the activity label, including
+  unavailable progress where appropriate.
+- Composite rows show derived envelopes; critical execution cells are
+  red, and composites containing critical leaves are identified. Optional
+  dependency arrows use actual endpoint rows and inclusive-to-exclusive
+  finish boundaries. Collapsed endpoints do not create synthetic links.
+  More than 300 visible arrows are suppressed with a notice.
+- Fit/week/day zoom, sticky activity labels and timeline header, scroll
+  to start/end, and selectable task/bar details are available in English
+  and Persian. The time axis proceeds chronologically left to right in
+  both languages. Zoom width and tick count are bounded; the chart does
+  not create one DOM node per calendar day. Very long ranges may be
+  visually compressed. Collapsing a cell does not change the date domain.
+- No migration, new backend endpoint, baseline acceptance, automatic
+  actual finish, scheduling edits, or new runtime dependency is included.
+
+Verification against the exact CPM checkpoint text:
+
+| Check | Result |
+|---|---|
+| Backend API regression | All sixteen groups passed on a temporary SQLite database |
+| Frontend model tests (`npm --prefix frontend test`) | Seven groups passed: Gregorian dates, markers, inclusive intervals, recorded and CPM domains, zoom/tick bounds, arrow semantics and 2,000-row scale |
+| Frontend build | Passed |
+| Frontend lint | Six pre-existing warnings, zero errors |
+| Chromium smoke test | Recorded/CPM sources, collapse/expand, actual toggle, progress, details, zoom/sticky labels, critical links, working-day axis, missing reference, blocked network, Persian mobile scroll |
+| Persistence | No task rows changed and no write request issued during Gantt interaction |
+
+Browser checks used a temporary database and an ad-hoc smoke script;
+the browser screenshots were visually reviewed. The seven permanent
+model tests use Node's built-in test runner, not an added dependency.
+User-local functional verification and the new patch commit/push remain
+pending.
+
 ### Cellular precedence network and CPM preview --- 2026-12-22
 
 Prepared on the confirmed pushed checkpoint 56582ba. The Schedule tab
@@ -396,12 +450,12 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-The last confirmed committed and pushed checkpoint on main is
-`56582ba` (Implement hierarchical cellular schedule rollup). Local
-and remote main were clean and synchronized after the user's push.
-The network CPM patch is based on this exact checkpoint. Verify local
-Git status and apply --check before applying. The new network milestone
-is not confirmed committed or pushed.
+GitHub main was verified at `043e497` (cellular precedence network
+and CPM milestone). The user confirmed the prior CPM patch's sixteen
+backend regression groups and production build. The new Gantt patch
+uses this exact committed source as its baseline. Verify the local HEAD
+and apply --check before applying; the Gantt milestone is not yet
+confirmed committed or pushed.
 
 ### Git safety rules
 
@@ -438,8 +492,9 @@ Removing duration or planned start enables manual entry.
 The backend calculates planned finish after Save.
 Live calculation before Save is not implemented.
 
-The Schedule tab includes a read-only recorded hierarchical plan and
-a separate CPM network projection with explicit relationship controls.
+The Schedule tab includes a read-only recorded hierarchical plan,
+a separate CPM network projection with explicit relationship controls,
+and an interactive read-only Gantt over either data source.
 Composite dates and duration are derived in the backend. Legacy summary
 schedules are preserved separately; network results do not overwrite
 recorded dates. It is not a complete baseline/forecast management interface.
@@ -453,6 +508,8 @@ in `frontend/src/pages/project-details/`:
 - `ProjectSummaryTabs.jsx`: Overview and remaining placeholder tabs.
 - `ScheduleSection.jsx`: recorded plan table, shared schedule mode switch.
 - `NetworkSchedule.jsx`: CPM preview, diagnostics and relationship controls.
+- `GanttSchedule.jsx` and `GanttSchedule.css`: cohesive interactive chart and its scoped styling.
+- `ganttModel.js`: pure temporal projection, interval geometry and link layout, tested by `frontend/tests/gantt-model.test.js`.
 - `utils.js`: shared translation, progress and schedule-display helpers.
 
 `ProjectDetails.css` contains the new table and active-tab styles.
@@ -555,13 +612,12 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Apply and locally verify the cellular CPM patch, then review, commit
-and push. The next objective is a deliberate plan acceptance / baseline
-workflow and a Gantt/network presentation of the computed schedule,
-with clear separation of recorded plan, forecast and actuals. Agree on
-release/date constraints, baseline versioning, and execution-driven
-forecast logic before modifying any persisted date. Never silently
-replace existing planned or actual dates.
+Apply and locally verify the Gantt patch, then review, commit and push.
+The next objective is a deliberate plan acceptance / baseline workflow,
+with separate immutable versions of approved plans, and later
+execution-driven forecasting. Agree on release/date constraints,
+baseline versioning and approval semantics before modifying persisted
+dates. Never silently replace existing planned or actual dates.
 
 Future objectives should be selected one at a time. Public holidays,
 custom calendars, negative lag, zero-duration milestones and resource
