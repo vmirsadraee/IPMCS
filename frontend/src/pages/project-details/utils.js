@@ -49,3 +49,24 @@ export function scheduleIssue(t, task, phase) {
   }
   return "";
 }
+
+
+// Preserve the exact WBS order and the expansion state shared with WBS.
+// An iterative traversal avoids recursion in the table renderer.
+export function visibleRows(tasks, expandedTasks = null) {
+  const rows = [];
+  const stack = tasks.map((task) => ({ task, depth: 0 })).reverse();
+
+  while (stack.length) {
+    const row = stack.pop();
+    rows.push(row);
+    if (expandedTasks == null || expandedTasks.has(row.task.id)) {
+      const children = row.task.children ?? [];
+      for (let i = children.length - 1; i >= 0; i--) {
+        stack.push({ task: children[i], depth: row.depth + 1 });
+      }
+    }
+  }
+
+  return rows;
+}

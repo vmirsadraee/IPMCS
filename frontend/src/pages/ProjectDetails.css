@@ -1480,3 +1480,148 @@
   font-size: 13px;
   line-height: 1.5;
 }
+
+/* Network projection shares the scrollable WBS schedule table. */
+.project-details-page .schedule-mode {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.project-details-page .schedule-mode button {
+  background: #f1f5f9;
+  color: #475569;
+  padding: 8px 13px;
+  border: 1px solid #dbe3eb;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.project-details-page .schedule-mode button[aria-pressed="true"] {
+  background: #e0edff;
+  color: #1d4ed8;
+  border-color: #93b7f5;
+}
+.project-details-page .network-toolbar {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.project-details-page .network-toolbar .schedule-note {
+  flex: 1 1 220px;
+}
+.project-details-page .network-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin: 12px 0;
+}
+.project-details-page .network-summary > div {
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 7px;
+  display: grid;
+  gap: 5px;
+  background: #f8fafc;
+}
+.project-details-page .network-summary small,
+.project-details-page .network-result-table td small {
+  display: block;
+  color: #64748b;
+  font-size: 11px;
+}
+.project-details-page .network-summary strong {
+  font-size: 17px;
+}
+.project-details-page .network-result-table td small {
+  margin-top: 3px;
+  white-space: nowrap;
+}
+.project-details-page .schedule-table tbody tr.network-critical-row:nth-child(n) > * {
+  background: #fff3f1;
+}
+.project-details-page .network-critical-text {
+  color: #b42318;
+}
+.project-details-page .network-result-table .network-critical-text {
+  color: #b42318;
+  font-weight: 600;
+}
+.project-details-page .network-toolbar .project-primary-button,
+.project-details-page .network-link-form .project-primary-button {
+  background: #2563eb;
+  color: #fff;
+  border: 1px solid #2563eb;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.project-details-page .network-toolbar .project-primary-button:disabled,
+.project-details-page .network-link-form .project-primary-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.project-details-page .network-issues,
+.project-details-page .network-notes {
+  padding: 10px 14px;
+  color: #92400e;
+  background: #fff8eb;
+  border: 1px solid #f1d8ae;
+  border-radius: 6px;
+  margin: 10px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.project-details-page .network-issues ul,
+.project-details-page .network-notes {
+  padding-inline-start: 24px;
+}
+.project-details-page .network-link-section {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+}
+.project-details-page .network-link-section h4 {
+  margin: 0 0 8px;
+}
+.project-details-page .network-link-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  align-items: end;
+  margin: 12px 0;
+}
+.project-details-page .network-link-form label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-size: 13px;
+}
+.project-details-page .network-link-form select,
+.project-details-page .network-link-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  background: #fff;
+}
+.project-details-page .network-link-table {
+  max-height: 360px;
+}
+.project-details-page .network-remove {
+  border: 1px solid #e7aaa5;
+  color: #b42318;
+  background: #fff5f4;
+  border-radius: 5px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.project-details-page .network-link-form button:disabled,
+.project-details-page .network-remove:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

@@ -403,6 +403,42 @@ class WBSTaskResponse(TaskScheduleResponse):
     children: list["WBSTaskResponse"] = []
 
 
+class NetworkIssue(BaseModel):
+    code: str
+    task_id: int | None = None
+    dependency_id: int | None = None
+
+
+class NetworkActivityResponse(BaseModel):
+    task_id: int
+    duration: int
+    duration_source: str
+    early_start_day: int
+    early_finish_day: int
+    late_start_day: int
+    late_finish_day: int
+    total_float: int | None = None
+    critical: bool | None = None
+    contains_critical: bool
+    early_start_date: date | None = None
+    early_finish_date: date | None = None
+    late_start_date: date | None = None
+    late_finish_date: date | None = None
+
+
+class NetworkScheduleResponse(BaseModel):
+    project_id: int
+    reference_date: date | None = None
+    status: str
+    duration: int | None = None
+    finish_date: date | None = None
+    activities: list[NetworkActivityResponse]
+    dependencies: list[TaskDependencyResponse]
+    critical_dependency_ids: list[int]
+    issues: list[NetworkIssue]
+    warnings: list[NetworkIssue]
+
+
 class ProjectWBSResponse(BaseModel):
     project_id: int
     project_name: str

@@ -20,10 +20,12 @@ from schemas import (
     WBSTaskResponse,
     ProjectWBSResponse,
     ProjectSetupCreate,
+    NetworkScheduleResponse,
 )
 from task_service import resolve_planned_finish
 from cell_service import CellProgress, validate_progress_input
 from calendar_service import project_day_from_planned_date
+from network_service import load_network, calculate_network
 
 
 router = APIRouter()
@@ -812,3 +814,17 @@ def get_project_wbs(
             for task in root_tasks
         ],
     )
+
+
+
+@router.get(
+    "/api/projects/{project_id}/network-schedule",
+    response_model=NetworkScheduleResponse,
+)
+def get_project_network_schedule(project_id: int, db: Session = Depends(get_db)):
+    """Read-only CPM projection, independent of stored plans and actuals."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    tasks, links = load_network(db, project.id)
+    return calculate_network(project, tasks, links)

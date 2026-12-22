@@ -3,6 +3,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from datetime import datetime
 from database import get_db
+from network_service import load_network, expanded_cycle_on_create
 from models import Task, TaskDependency, TaskExecutionConstraint
 from schemas import (
     TaskDependencyCreate,
@@ -163,6 +164,15 @@ def create_task_dependency(
             detail=(
                 "Circular task dependency is not allowed."
             ),
+        )
+
+    # A summary FS edge can imply a cycle through descendants even when
+    # the stored task-to-task dependency graph has no ordinary cycle.
+    network_tasks, network_links = load_network(db, predecessor.project_id)
+    if expanded_cycle_on_create(network_tasks, network_links, dependency):
+        raise HTTPException(
+            status_code=400,
+            detail="Circular dependency through the cellular hierarchy is not allowed.",
         )
 
     # -----------------------------------------

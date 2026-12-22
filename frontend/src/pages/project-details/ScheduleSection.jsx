@@ -1,25 +1,6 @@
-import { useMemo } from "react";
-import { progressIssue, scheduleIssue } from "./utils";
-
-// Preserve the exact WBS order and the expansion state shared with WBS.
-// An iterative traversal avoids recursion in the table renderer.
-function visibleRows(tasks, expandedTasks) {
-  const rows = [];
-  const stack = tasks.map((task) => ({ task, depth: 0 })).reverse();
-
-  while (stack.length) {
-    const row = stack.pop();
-    rows.push(row);
-    if (expandedTasks.has(row.task.id)) {
-      const children = row.task.children ?? [];
-      for (let i = children.length - 1; i >= 0; i--) {
-        stack.push({ task: children[i], depth: row.depth + 1 });
-      }
-    }
-  }
-
-  return rows;
-}
+import { useMemo, useState } from "react";
+import { progressIssue, scheduleIssue, visibleRows } from "./utils";
+import NetworkSchedule from "./NetworkSchedule";
 
 // The API owns the day calculation. Never replace a stored value with
 // a projection, and never write either value back when displaying it.
@@ -42,8 +23,9 @@ function ScheduleDay({ stored, calculated, plannedDate, referenceDate, t }) {
 }
 
 export default function ScheduleSection({
-  t, tasks, referenceDate, expandedTasks, toggleTask,
+  t, tasks, referenceDate, expandedTasks, toggleTask, projectId, onChanged,
 }) {
+  const [mode, setMode] = useState("recorded");
   const rows = useMemo(
     () => visibleRows(tasks, expandedTasks),
     [tasks, expandedTasks],
@@ -56,6 +38,17 @@ export default function ScheduleSection({
 
   return (
     <section className="schedule-section" aria-label={t("schedule")}>
+      <div className="schedule-mode" role="group" aria-label={t("schedule")}>
+        <button type="button" aria-pressed={mode === "recorded"} onClick={() => setMode("recorded")}>
+          {t("networkRecorded")}
+        </button>
+        <button type="button" aria-pressed={mode === "network"} onClick={() => setMode("network")}>
+          {t("networkCPM")}
+        </button>
+      </div>
+      {mode === "network" ? (
+        <NetworkSchedule key={projectId} {...{t, tasks, projectId, expandedTasks, toggleTask, onChanged}} />
+      ) : <>
       <div className="schedule-reference">
         <strong>{t("scheduleReference")}</strong>
         <span dir={referenceDate ? "ltr" : undefined}>
@@ -153,6 +146,7 @@ export default function ScheduleSection({
           <p className="schedule-note schedule-legend">{t("scheduleDataNote")}</p>
         </>
       ) : <div className="schedule-empty">{t("scheduleEmpty")}</div>}
+      </>}
     </section>
   );
 }

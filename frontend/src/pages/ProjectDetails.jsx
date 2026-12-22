@@ -788,6 +788,8 @@ const handleChildCreated = async () => {
             t={t}
             tasks={wbsTasks}
             referenceDate={wbs?.schedule_reference_date ?? null}
+            projectId={id}
+            onChanged={refreshExecutionState}
             expandedTasks={expandedTasks}
             toggleTask={toggleTask}
           />

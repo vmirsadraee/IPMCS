@@ -609,6 +609,287 @@ class APIRegressionTests(unittest.TestCase):
         self.assertEqual(sum(len(row["children"]) for row in tree["children"]), 1000)
         self.assertLessEqual(len(selects), 4, f"Unexpected per-cell DB queries: {len(selects)}")
 
+        # 100x100 possible leaf pairs for this FS relationship are represented
+        # by hierarchy gates, not expanded into individual SQL reads/links.
+        left, right = tree["children"][:2]
+        self.request("POST", "/api/task-dependencies", {
+            "predecessor_task_id": left["id"], "successor_task_id": right["id"],
+            "dependency_type": "FS", "lag_days": 0,
+        })
+        selects.clear()
+        event.listen(engine, "before_cursor_execute", count_select)
+        try:
+            network = self.request("GET", f"/api/projects/{pid}/network-schedule")
+        finally:
+            event.remove(engine, "before_cursor_execute", count_select)
+        self.assertEqual(network["status"], "ready")
+        self.assertEqual(network["duration"], 6)
+        self.assertEqual(len(network["activities"]), 1011)
+        self.assertLessEqual(len(selects), 3)
+
+    def test_network_precedence_and_float(self):
+        pid = self.request("POST", "/api/projects", {
+            "code": "CPM", "name": "Network", "start_date": "2026-12-18",
+        })["id"]
+        root = self.task(pid, "HOUSE", planned_start="2026-12-01", duration=2)
+        a = self.task(pid, "A", parent_task_id=root["id"], duration=4,
+                      planned_start="2026-12-24", actual_start="2026-12-25")
+        b = self.task(pid, "B", parent_task_id=root["id"], duration=3)
+        c = self.task(pid, "C", parent_task_id=root["id"],
+                      planned_start="2026-12-17", planned_finish="2026-12-19")
+        d = self.task(pid, "D", parent_task_id=root["id"], duration=4)
+        e = self.task(pid, "E", parent_task_id=root["id"], duration=2)
+        f = self.task(pid, "F", parent_task_id=root["id"], duration=9,
+                      include_in_progress=False, weight=0)
+
+        def link(p, s, kind, lag):
+            return self.request("POST", "/api/task-dependencies", {
+                "predecessor_task_id": p["id"], "successor_task_id": s["id"],
+                "dependency_type": kind, "lag_days": lag,
+            })["id"]
+        ab = link(a, b, "FS", 1)
+        ac = link(a, c, "SS", 2)
+        bd = link(b, d, "FF", 1)
+        de = link(d, e, "SF", 2)
+
+        def snapshot():
+            with self.SessionLocal() as db:
+                return [tuple(getattr(task, col.name) for col in self.Task.__table__.columns)
+                        for task in db.query(self.Task).filter_by(project_id=pid).order_by(self.Task.id)]
+
+        before = snapshot()
+        url = f"/api/projects/{pid}/network-schedule"
+        result = self.request("GET", url)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["duration"], 9)
+        self.assertEqual(result["finish_date"], "2026-12-28")
+        rows = {row["task_id"]: row for row in result["activities"]}
+        expected = [(a, 0, 3, 0, 3, 0), (b, 5, 7, 5, 7, 0),
+                    (c, 2, 3, 7, 8, 5), (d, 5, 8, 5, 8, 0),
+                    (e, 5, 6, 7, 8, 2), (f, 0, 8, 0, 8, 0)]
+        for task, es, ef, ls, lf, slack in expected:
+            row = rows[task["id"]]
+            self.assertEqual((row["early_start_day"], row["early_finish_day"],
+                              row["late_start_day"], row["late_finish_day"], row["total_float"]),
+                             (es, ef, ls, lf, slack))
+            self.assertEqual(row["critical"], slack == 0)
+        self.assertEqual(rows[a["id"]]["early_start_date"], "2026-12-19")
+        self.assertEqual(rows[c["id"]]["duration_source"], "dates")
+        self.assertEqual(rows[root["id"]]["duration"], 9)
+        self.assertIsNone(rows[root["id"]]["total_float"])
+        self.assertIsNone(rows[root["id"]]["critical"])
+        self.assertTrue(rows[root["id"]]["contains_critical"])
+        self.assertEqual(set(result["critical_dependency_ids"]), {ab, bd})
+        self.assertNotIn(ac, result["critical_dependency_ids"])
+        self.assertNotIn(de, result["critical_dependency_ids"])
+        self.assertEqual(snapshot(), before)
+        self.assertEqual(self.request("GET", url), result)
+        self.request("GET", "/api/projects/999999999/network-schedule", status=404)
+
+    def test_network_summary_gates_and_expanded_cycle(self):
+        from models import TaskDependency
+        pid = self.project("CPM-CELLS")["id"]
+        p = self.task(pid, "FOUNDATION")
+        q = self.task(pid, "SHELL")
+        p1 = self.task(pid, "P1", parent_task_id=p["id"], duration=3)
+        p2 = self.task(pid, "P2", parent_task_id=p["id"], duration=5)
+        q1 = self.task(pid, "Q1", parent_task_id=q["id"], duration=2)
+        q2 = self.task(pid, "Q2", parent_task_id=q["id"], duration=4)
+        url = f"/api/projects/{pid}/network-schedule"
+        def link(a, b, kind="FS", lag=0, status=200):
+            return self.request("POST", "/api/task-dependencies", {
+                "predecessor_task_id": a["id"], "successor_task_id": b["id"],
+                "dependency_type": kind, "lag_days": lag,
+            }, status)
+        relation = link(p, q, lag=1)["id"]
+        result = self.request("GET", url)
+        self.assertEqual(result["duration"], 10)
+        self.assertEqual(result["critical_dependency_ids"], [relation])
+        rows = {row["task_id"]: row for row in result["activities"]}
+        self.assertEqual(rows[p["id"]]["early_finish_day"], 4)
+        self.assertEqual(rows[q["id"]]["early_start_day"], 6)
+        self.assertEqual(rows[p1["id"]]["total_float"], 2)
+        self.assertEqual(rows[p2["id"]]["total_float"], 0)
+        self.assertEqual(rows[q1["id"]]["total_float"], 2)
+        self.assertEqual(rows[q2["id"]]["total_float"], 0)
+        # Ordinary stored links have no cycle, but expanding the summary
+        # FS relationship would create one; reject before any DB write.
+        link(q2, p1, status=400)
+        link(p, p1, status=400)
+        self.assertEqual(self.request("GET", url), result)
+
+        # Preserve older readiness-only links rather than silently pretending
+        # summary SS/FF/SF are unambiguous in the network calculation.
+        unsupported = link(p, q1, "SS")["id"]
+        blocked = self.request("GET", url)
+        self.assertEqual(blocked["status"], "invalid")
+        self.assertEqual(blocked["activities"], [])
+        self.assertIn({"code": "unsupported_summary_relation", "task_id": None, "dependency_id": unsupported}, blocked["issues"])
+        self.request("DELETE", f"/api/task-dependencies/{unsupported}")
+        self.assertEqual(self.request("GET", url), result)
+
+        # A previously persisted expanded cycle is also diagnosed on GET.
+        with self.SessionLocal() as db:
+            bad = TaskDependency(predecessor_task_id=q2["id"], successor_task_id=p1["id"], dependency_type="FS", lag_days=0)
+            db.add(bad)
+            db.commit()
+            bad_id = bad.id
+        invalid = self.request("GET", url)
+        self.assertEqual(invalid["status"], "invalid")
+        self.assertIn("network_cycle", [issue["code"] for issue in invalid["issues"]])
+        self.assertEqual(invalid["activities"], [])
+        self.request("DELETE", f"/api/task-dependencies/{bad_id}")
+        self.assertEqual(self.request("GET", url), result)
+
+        # A relationship may cross between a leaf and a composite in either direction.
+        leaf = self.task(pid, "START", duration=2)
+        end = self.task(pid, "END", duration=1)
+        link(leaf, p)
+        link(q, end)
+        result = self.request("GET", url)
+        self.assertEqual(result["duration"], 13)
+        self.assertIsNone(result["finish_date"])
+        self.assertIn("no_reference", [warning["code"] for warning in result["warnings"]])
+
+    def test_network_draft_and_calendar_diagnostics(self):
+        pid = self.project("CPM-DRAFT")["id"]
+        url = f"/api/projects/{pid}/network-schedule"
+        self.assertEqual(self.request("GET", url)["status"], "empty")
+        a = self.task(pid, "A")
+        b = self.task(pid, "B", duration=2)
+        w = self.task(pid, "W", progress_type="weighted", duration=4)
+        result = self.request("GET", url)
+        self.assertEqual(result["status"], "incomplete")
+        self.assertIsNone(result["duration"])
+        self.assertEqual(result["activities"], [])
+        self.assertEqual({issue["code"] for issue in result["issues"]},
+                         {"empty_summary", "missing_duration"})
+        self.request("PUT", f"/api/tasks/{a['id']}", {"duration": 3})
+        self.task(pid, "W1", parent_task_id=w["id"], duration=1)
+        result = self.request("GET", url)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["duration"], 3)
+        self.assertIn("no_dependencies", [warning["code"] for warning in result["warnings"]])
+        with self.SessionLocal() as db:
+            row = db.get(self.Task, b["id"])
+            row.planned_start = "2026-12-19"
+            row.planned_finish = "2026-12-19"
+            db.commit()
+        result = self.request("GET", url)
+        self.assertEqual(result["status"], "ready")
+        self.assertIn("stored_plan_conflict", [warning["code"] for warning in result["warnings"]])
+        self.request("PUT", f"/api/projects/{pid}", {
+            "code": "CPM-DRAFT", "name": "CPM-DRAFT", "start_date": "9999-12-31",
+        })
+        result = self.request("GET", url)
+        self.assertEqual(result["duration"], 3)
+        self.assertIsNone(result["finish_date"])
+        self.assertIn("calendar_overflow", [warning["code"] for warning in result["warnings"]])
+
+        # Malformed date-only input, legacy cross-project dependency, and
+        # invalid hierarchy must not yield a plausible but false projection.
+        with self.SessionLocal() as db:
+            row = db.get(self.Task, a["id"])
+            row.duration = None
+            row.planned_start = "not-a-date"
+            row.planned_finish = "2026-12-20"
+            db.commit()
+        self.assertIn("invalid_duration", [issue["code"] for issue in self.request("GET", url)["issues"]])
+        from models import TaskDependency
+        another = self.task(self.project("CPM-OTHER")["id"], "OTHER", duration=1)
+        with self.SessionLocal() as db:
+            link = TaskDependency(predecessor_task_id=another["id"], successor_task_id=b["id"], dependency_type="FS", lag_days=0)
+            db.add(link)
+            db.commit()
+        result = self.request("GET", url)
+        self.assertEqual(result["status"], "invalid")
+        self.assertIn("invalid_dependency", [issue["code"] for issue in result["issues"]])
+        with self.SessionLocal() as db:
+            db.get(self.Task, a["id"]).parent_task_id = a["id"]
+            db.commit()
+        self.assertIn("invalid_hierarchy", [issue["code"] for issue in self.request("GET", url)["issues"]])
+
+    def test_network_randomized_against_exhaustive_schedules(self):
+        from itertools import product
+        from random import Random
+        from types import SimpleNamespace
+        from network_service import calculate_network
+
+        rng = Random(829)
+        for _ in range(60):
+            durations = [rng.randint(1, 3) for _ in range(3)]
+            tasks = [SimpleNamespace(id=i, parent_task_id=None, duration=d,
+                         planned_start=None, planned_finish=None, actual_start=None,
+                         actual_finish=None, progress_type="manual")
+                     for i, d in enumerate(durations)]
+            links = []
+            for p, s in [(0, 1), (0, 2), (1, 2)]:
+                if rng.random() < 0.8:
+                    links.append(SimpleNamespace(id=len(links), predecessor_task_id=p,
+                        successor_task_id=s, dependency_type=rng.choice(["FS","SS","FF","SF"]),
+                        lag_days=rng.randint(0, 2)))
+            result = calculate_network(SimpleNamespace(id=1, start_date=None), tasks, links)
+            self.assertEqual(result["status"], "ready")
+
+            def feasible(h):
+                for starts in product(*(range(max(0, h - d + 1)) for d in durations)):
+                    good = True
+                    for link in links:
+                        p, s = link.predecessor_task_id, link.successor_task_id
+                        pred_event = starts[p] + (durations[p] if link.dependency_type[0] == "F" else 0)
+                        succ_event = starts[s] + (durations[s] if link.dependency_type[1] == "F" else 0)
+                        if succ_event < pred_event + link.lag_days:
+                            good = False
+                            break
+                    if good:
+                        yield starts
+            self.assertEqual(list(feasible(result["duration"] - 1)), [])
+            solutions = list(feasible(result["duration"]))
+            self.assertTrue(solutions)
+            for row in result["activities"]:
+                task_id = row["task_id"]
+                self.assertEqual(row["early_start_day"], min(t[task_id] for t in solutions))
+                self.assertEqual(row["late_start_day"], max(t[task_id] for t in solutions))
+
+        # In a cellular FS constraint the min successor start must exceed
+        # the max predecessor finish. Check gates versus literal expansion,
+        # including a separate leaf relationship with SS/FF/SF semantics.
+        for _ in range(20):
+            durations = [rng.randint(1, 3) for _ in range(4)]
+            tasks = [SimpleNamespace(id=i, parent_task_id=10 if i < 2 else 11,
+                         duration=d, planned_start=None, planned_finish=None,
+                         actual_start=None, actual_finish=None, progress_type="manual")
+                     for i, d in enumerate(durations)]
+            tasks += [SimpleNamespace(id=10, parent_task_id=None), SimpleNamespace(id=11, parent_task_id=None)]
+            lag = rng.randint(0, 2)
+            kind = rng.choice(["SS","FF","SF"])
+            lag2 = rng.randint(0, 2)
+            links = [
+                SimpleNamespace(id=1, predecessor_task_id=10, successor_task_id=11,
+                                dependency_type="FS", lag_days=lag),
+                SimpleNamespace(id=2, predecessor_task_id=0, successor_task_id=3,
+                                dependency_type=kind, lag_days=lag2),
+            ]
+            result = calculate_network(SimpleNamespace(id=1, start_date=None), tasks, links)
+            self.assertEqual(result["status"], "ready")
+            horizon = result["duration"]
+            def feasible_summary(h):
+                for starts in product(*(range(max(0, h-d+1)) for d in durations)):
+                    if min(starts[2:]) < max(starts[i]+durations[i] for i in (0,1))+lag:
+                        continue
+                    p_event = starts[0] + (durations[0] if kind[0] == "F" else 0)
+                    s_event = starts[3] + (durations[3] if kind[1] == "F" else 0)
+                    if s_event >= p_event + lag2:
+                        yield starts
+            self.assertFalse(list(feasible_summary(horizon-1)))
+            solutions = list(feasible_summary(horizon))
+            self.assertTrue(solutions)
+            for row in result["activities"]:
+                task_id = row["task_id"]
+                if task_id < 4:
+                    self.assertEqual(row["early_start_day"], min(t[task_id] for t in solutions))
+                    self.assertEqual(row["late_start_day"], max(t[task_id] for t in solutions))
+
     def test_projects_wbs_and_progress(self):
         self.assertEqual(self.request("GET", "/api/health")["status"], "healthy")
         self.assertEqual(self.request("GET", "/")["status"], "ok")

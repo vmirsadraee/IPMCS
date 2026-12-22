@@ -42,6 +42,88 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
+### Cellular precedence network and CPM preview --- 2026-12-22
+
+Prepared on the confirmed pushed checkpoint 56582ba. The Schedule tab
+now has separate Recorded plan and Network / CPM modes. The new
+`GET /api/projects/{project_id}/network-schedule` endpoint calculates
+a read-only network projection; it never replaces the authoritative
+stored plan or actual dates.
+
+- The network uses the WBS's execution cells, regardless of progress
+  weights or inclusion in progress. Entered positive working duration
+  is authoritative for the projection. A leaf without duration may
+  derive it from a complete, valid stored date span; an empty legacy
+  weighted placeholder must first receive children. Stored plan
+  inconsistencies are warned when an entered duration is used.
+- All activities may start at project day zero. Existing absolute dates,
+  relative offsets, task progress, actual dates, readiness constraints
+  and resource limits are **not** release dates or other network time
+  constraints in this preview. The calendar reference only converts
+  offsets into calendar dates (Saturday through Thursday working).
+- FS, SS, FF and SF are supported between execution cells, with
+  nonnegative integer working-day lag. For start s and positive duration
+  d the finish event is s+d (exclusive); the displayed last occupied
+  working day is s+d-1. Thus FS0 starts the next working day; FF0 aligns
+  finish boundaries and SF0 uses the predecessor start / successor
+  finish boundary, not the same displayed inclusive day.
+- FS may also connect a composite to a leaf, a leaf to a composite or
+  two composites: all predecessor descendant leaves must finish plus
+  the lag before any successor descendant leaf starts. Start/finish
+  gates encode the exact constraint in linear space rather than creating
+  the Cartesian product of both sets of leaves.
+- A composite SS, FF or SF relation is not silently flattened: the
+  preview reports it as unsupported and produces no partial CPM result.
+  The previous execution-readiness API still accepts these historical
+  relationship types; the new UI deliberately prevents creating them.
+  The existing readiness semantics and stored task statuses remain
+  separate; parent execution status is not automatically rolled up.
+- A forward/backward pass calculates ES, EF, LS, LF, total float and
+  critical leaves (zero total float), with the earliest overall network
+  finish as the common finish deadline. Multiple critical branches
+  are valid; critical dependency IDs mark tight constraints with
+  zero-float endpoints. Summary early/late envelopes are based on
+  children, not independent summary floats or critical activities.
+  This is the critical network, not an arbitrarily selected single path.
+- Missing durations, unsupported links, invalid legacy links/hierarchy,
+  and cycles block calculation. The dependency creation API also
+  rejects hidden cycles in the supported expanded cellular graph
+  before saving. Existing readiness-only relations are not removed.
+- Relative offsets remain available without a project reference and
+  when projected calendar dates exceed the representable date range.
+  No dependencies means all valid leaves can start on day zero; this is
+  explicitly warned, not presented as an approved baseline.
+- The Network screen permits adding and explicitly confirming deletion
+  of relationships using the existing API; these deliberate writes
+  preserve existing execution-readiness refresh behavior. Recalculation
+  itself makes no DB changes. Recorded plan is a separate view and
+  receives no projected dates. Existing dependencies may require
+  deliberate cleanup before the network can be computed.
+
+Verification against the exact 56582ba text baseline:
+
+| Check | Result |
+|---|---|
+| Python syntax | Passed |
+| Permanent API regression suite | All sixteen test groups passed |
+| Generalized CPM | FS/SS/FF/SF lag, early/late dates, zero float, parallel critical branches |
+| Exhaustive cross-check | 60 randomized three-leaf networks and 20 composite FS networks compared with exhaustive feasible schedules |
+| Cellular graph | Leaf-to-summary, summary-to-leaf, summary-to-summary; hidden cycle rejected, legacy cycle diagnosed |
+| Draft safety | Incomplete, invalid dates, unsupported summary relations, cross-project and invalid hierarchy, no reference/date overflow |
+| Query scaling | 1,011 activity rows; summary FS between two groups with 100 leaves each; at most 3 SELECT queries for CPM preview |
+| Read-only persistence | Stored task rows unchanged by CPM projection |
+| Frontend production build | Passed |
+| Frontend lint | Six pre-existing warnings, zero errors |
+| Chromium smoke test | Add link with lag, composite FS, critical rows, prevent unsupported UI link, reject cycle, delete confirmation and recalculation, draft recovery, preserved recorded plan, Persian mobile scroll |
+
+Tests used temporary databases; browser tests are targeted ad-hoc
+checks and screenshots were visually reviewed. No real-project
+data has been accessed. The new patch remains unconfirmed applied or
+pushed. Actual-driven forecast, release constraints, a committed
+baseline/apply-plan workflow, free float, milestones of zero duration,
+negative lag, resource leveling, holiday/custom calendars and Gantt
+remain outside this milestone.
+
 ### Cellular schedule rollup --- 2026-12-22
 
 Prepared on the confirmed pushed checkpoint 43f0e5e. The same project
@@ -102,9 +184,10 @@ Verified against the exact 43f0e5e text baseline:
 | Chromium smoke test | Derived parent date/offset/duration, disabled fields, preserved stored record on rename, leaf editing and refresh, incomplete plan, Persian mobile display |
 
 Browser checks are targeted ad-hoc tests, not a permanent UI suite.
-The Persian mobile screenshot was visually reviewed. Tests use temporary databases. The new milestone still awaits local
-application, manual verification and commit/push. No real project data
-has been accessed or changed.
+The Persian mobile screenshot was visually reviewed. Tests used temporary
+databases. The user subsequently confirmed all twelve regression tests
+and a successful production build, and pushed as 56582ba. Broad real-
+data regression coverage remains unconfirmed.
 
 ### Cellular progress and structural safety --- 2026-12-22
 
@@ -314,11 +397,11 @@ calculation, duration changes, and manual planned finish.
 ## 3. Current Git Working Tree
 
 The last confirmed committed and pushed checkpoint on main is
-`43f0e5e` (Implement hierarchical cellular progress engine and schedule
-view). Local and remote main were clean and synchronized after the
-user's push. The cellular schedule rollup patch is based on this exact
-checkpoint. Verify local Git status and apply --check before applying.
-The new rollup is not confirmed committed or pushed.
+`56582ba` (Implement hierarchical cellular schedule rollup). Local
+and remote main were clean and synchronized after the user's push.
+The network CPM patch is based on this exact checkpoint. Verify local
+Git status and apply --check before applying. The new network milestone
+is not confirmed committed or pushed.
 
 ### Git safety rules
 
@@ -355,10 +438,11 @@ Removing duration or planned start enables manual entry.
 The backend calculates planned finish after Save.
 Live calculation before Save is not implemented.
 
-The Schedule tab provides a read-only hierarchical schedule table.
-Composite dates and duration are now derived in the backend, and legacy
-summary schedules are preserved separately. It is not a full schedule-
-management or CPM interface.
+The Schedule tab includes a read-only recorded hierarchical plan and
+a separate CPM network projection with explicit relationship controls.
+Composite dates and duration are derived in the backend. Legacy summary
+schedules are preserved separately; network results do not overwrite
+recorded dates. It is not a complete baseline/forecast management interface.
 
 The page is now a coordinator for shared project data, navigation,
 selection, expansion state and refresh callbacks. Related UI is grouped
@@ -367,7 +451,8 @@ in `frontend/src/pages/project-details/`:
 - `WBSSection.jsx`: WBS section, recursive task rows and child-task form.
 - `TaskDetails.jsx`: task details, edit/save behavior and execution constraints.
 - `ProjectSummaryTabs.jsx`: Overview and remaining placeholder tabs.
-- `ScheduleSection.jsx`: read-only schedule table and display rules.
+- `ScheduleSection.jsx`: recorded plan table, shared schedule mode switch.
+- `NetworkSchedule.jsx`: CPM preview, diagnostics and relationship controls.
 - `utils.js`: shared translation, progress and schedule-display helpers.
 
 `ProjectDetails.css` contains the new table and active-tab styles.
@@ -388,6 +473,8 @@ about 800 nonblank lines, to keep closely related WBS behavior together.
   and planned finish.
 - `cell_service.py`: structural safety, effective progress and schedule
   calculation using a shared cached per-project snapshot.
+- `network_service.py`: project network load, cellular precedence gates,
+  expanded cycle validation and read-only CPM forward/backward pass.
 - `database.py`: existing engine and session factory, plus the shared
   `get_db` dependency; `main.get_db` remains available for test overrides.
 
@@ -411,8 +498,8 @@ are unchanged.
 - The successor readiness error caused by an undefined
   blocking_reasons variable was fixed in commit db11f47.
 
-The simple calendar does not implement public holidays,
-individual task calendars, or CPM network calculations.
+The simple calendar now supports CPM date projections; public holidays
+and individual task calendars are not implemented.
 
 ### Execution constraints
 
@@ -468,16 +555,18 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Apply the cellular schedule rollup patch, verify locally, then review,
-commit and push. The next objective is to agree on authoritative relative
-scheduling inputs and dependency/lag calculations before implementing an
-editable schedule and scheduling network. Do not
-silently convert existing absolute dates into stored relative days.
+Apply and locally verify the cellular CPM patch, then review, commit
+and push. The next objective is a deliberate plan acceptance / baseline
+workflow and a Gantt/network presentation of the computed schedule,
+with clear separation of recorded plan, forecast and actuals. Agree on
+release/date constraints, baseline versioning, and execution-driven
+forecast logic before modifying any persisted date. Never silently
+replace existing planned or actual dates.
 
 Future objectives should be selected one at a time. Public holidays,
-special calendars, CPM, Gantt and schedule baselines remain deferred
-until agreed. Avoid splitting modules further unless a distinct
-responsibility or measurable maintenance problem justifies it.
+custom calendars, negative lag, zero-duration milestones and resource
+leveling remain deferred. Avoid splitting modules further unless a
+distinct responsibility or measurable maintenance problem justifies it.
 
 ## 7. Development Direction
 
