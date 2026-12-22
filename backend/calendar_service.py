@@ -184,3 +184,19 @@ def project_day_from_planned_date(
         return working_day_offset_from_date(project_start, planned_date)
     except ValueError:
         return None
+
+
+def count_working_days(
+    start: date,
+    finish: date,
+    working_weekdays=DEFAULT_WORKING_WEEKDAYS,
+) -> int:
+    """Inclusive working-day span, not the sum of overlapping activities."""
+    days = _validate_working_weekdays(working_weekdays)
+    if finish < start:
+        raise ValueError("Finish cannot precede start.")
+    weeks, remaining = divmod((finish - start).days + 1, 7)
+    return weeks * len(days) + sum(
+        (start.weekday() + index) % 7 in days
+        for index in range(remaining)
+    )

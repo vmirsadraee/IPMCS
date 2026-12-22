@@ -243,8 +243,13 @@ class APIRegressionTests(unittest.TestCase):
             parent["id"], friday["id"], early["id"], stored["id"],
         ])
         self.assertEqual(roots[0]["progress"], 25)
-        self.assertIsNone(roots[0]["duration"])
-        self.assertIsNone(roots[0]["planned_start"])  # No fabricated summary dates.
+        # Summary dates are now derived, not stored; the leaf's raw offset remains unchanged.
+        self.assertEqual(roots[0]["duration"], 3)
+        self.assertEqual(roots[0]["planned_start"], "2026-12-17")
+        self.assertEqual(roots[0]["planned_finish"], "2026-12-20")
+        self.assertEqual(roots[0]["planned_start_day_from_date"], 0)
+        self.assertIsNone(roots[0]["planned_start_day"])
+        self.assertEqual(roots[0]["actual_finish"], "2026-12-20")
         self.assertEqual(len(roots[0]["children"]), 1)
         leaf = roots[0]["children"][0]
         self.assertEqual(leaf["id"], child["id"])
@@ -274,6 +279,161 @@ class APIRegressionTests(unittest.TestCase):
         self.assertEqual(self.request("GET", url), tree)
         self.assertEqual(snapshot(), before)  # No DB write on observation.
         self.request("GET", "/api/projects/999999999/wbs", status=404)
+
+    def test_working_day_span(self):
+        from datetime import date, timedelta
+        from calendar_service import count_working_days, calculate_finish_date
+        for weekday in range(7):
+            start = date(2026, 12, 14) + timedelta(days=weekday)
+            for week in [(0, 1, 2, 3, 5, 6), (0, 1, 2, 3, 4), (5,)]:
+                for days in range(1, 26):
+                    end = start + timedelta(days=days - 1)
+                    expected = sum(
+                        (start + timedelta(days=offset)).weekday() in week
+                        for offset in range(days)
+                    )
+                    self.assertEqual(count_working_days(start, end, week), expected)
+                for duration in (1, 2, 6, 7, 23):
+                    end = calculate_finish_date(start, duration, week)
+                    self.assertEqual(count_working_days(start, end, week), duration)
+        self.assertEqual(count_working_days(date(2026, 12, 18), date(2026, 12, 18)), 0)
+        self.assertEqual(count_working_days(date.max, date.max), 0)
+        with self.assertRaises(ValueError):
+            count_working_days(date(2026, 12, 18), date(2026, 12, 17))
+        with self.assertRaises(ValueError):
+            count_working_days(date.max, date.max, ())
+
+    def test_cell_schedule_rollup_and_legacy_safety(self):
+        pid = self.request("POST", "/api/projects", {
+            "code": "CELL-SCHEDULE", "name": "Cell schedule", "start_date": "2026-12-17",
+        })["id"]
+        root = self.task(pid, "HOUSE", planned_start="2026-12-01", duration=3)
+        foundation = self.task(pid, "FOUNDATION", parent_task_id=root["id"], weight=20)
+        lean = self.task(pid, "LEAN", parent_task_id=foundation["id"], weight=40,
+                         planned_start="2026-12-17", duration=3,
+                         actual_start="2026-12-20", actual_finish="2026-12-21")
+        rebar = self.task(pid, "REBAR", parent_task_id=foundation["id"], weight=40,
+                          planned_start="2026-12-19", duration=3,
+                          actual_start="2026-12-19")
+        skeleton = self.task(pid, "SKELETON", parent_task_id=root["id"], weight=0,
+                             include_in_progress=False,
+                             planned_start="2026-12-24", duration=2)
+        url = f"/api/projects/{pid}/wbs"
+        task_url = lambda task: f"/api/tasks/{task['id']}"
+        with self.SessionLocal() as db:
+            row = db.get(self.Task, root["id"])
+            row.planned_start_day = 1
+            row.planned_finish_day = 3
+            row.actual_start = "2026-12-01"
+            row.actual_finish = "2026-12-05"
+            db.commit()
+
+        def raw_snapshot():
+            with self.SessionLocal() as db:
+                return [tuple(getattr(row, col.name) for col in self.Task.__table__.columns)
+                        for row in db.query(self.Task).filter_by(project_id=pid).order_by(self.Task.id)]
+
+        before = raw_snapshot()
+        tree = self.request("GET", url)["tasks"][0]
+        self.assertEqual((tree["planned_start"], tree["planned_finish"], tree["duration"]),
+                         ("2026-12-17", "2026-12-26", 8))
+        summary = tree["children"][0]
+        self.assertEqual((summary["planned_start"], summary["planned_finish"], summary["duration"]),
+                         ("2026-12-17", "2026-12-21", 4))  # Overlap: not 3 + 3.
+        self.assertEqual(tree["planned_schedule_status"], "complete")
+        self.assertEqual(tree["planned_start_day_from_date"], 0)
+        self.assertEqual(tree["planned_finish_day_from_date"], 7)
+        self.assertIsNone(tree["planned_start_day"])
+        self.assertIsNone(tree["planned_finish_day"])
+        self.assertIsNone(tree["progress"])  # Weights do not affect the schedule.
+        self.assertEqual(tree["actual_start"], "2026-12-19")
+        self.assertIsNone(tree["actual_finish"])
+        self.assertEqual(tree["actual_schedule_status"], "in_progress")
+        old = tree["stored_schedule"]
+        self.assertEqual((old["planned_start"], old["duration"], old["planned_start_day"]),
+                         ("2026-12-01", 3, 1))
+        self.assertEqual(old["actual_finish"], "2026-12-05")
+        rows = {row["id"]: row for row in self.request("GET", "/api/tasks")}
+        self.assertEqual(rows[root["id"]]["duration"], tree["duration"])
+        self.assertEqual(rows[root["id"]]["stored_schedule"], old)
+        self.assertEqual(raw_snapshot(), before)
+
+        for field in ("duration", "planned_start", "planned_finish", "actual_start", "actual_finish"):
+            self.request("PUT", task_url(root), {field: None}, 409)
+        self.assertEqual(raw_snapshot(), before)
+        renamed = self.request("PUT", task_url(root), {"name": "Building renamed"})
+        self.assertEqual(renamed["stored_schedule"], old)
+        self.assertEqual(renamed["duration"], 8)
+
+        self.request("PUT", task_url(rebar), {"actual_finish": "2026-12-23"})
+        tree = self.request("GET", url)["tasks"][0]
+        self.assertIsNone(tree["actual_finish"])
+        self.assertEqual(tree["children"][0]["actual_finish"], "2026-12-23")
+        self.request("PUT", task_url(skeleton),
+                     {"actual_start": "2026-12-24", "actual_finish": "2026-12-26"})
+        tree = self.request("GET", url)["tasks"][0]
+        self.assertEqual(tree["actual_finish"], "2026-12-26")
+        self.assertEqual(tree["actual_schedule_status"], "complete")
+        self.request("PUT", task_url(skeleton), {"actual_start": None})
+        tree = self.request("GET", url)["tasks"][0]
+        self.assertIsNone(tree["actual_finish"])
+        self.assertEqual(tree["actual_schedule_status"], "incomplete")
+        self.request("PUT", task_url(skeleton), {"actual_start": "2026-12-27"})
+        tree = self.request("GET", url)["tasks"][0]
+        self.assertIsNone(tree["actual_finish"])
+        self.assertIsNone(tree["actual_start"])
+        self.assertEqual(tree["actual_schedule_status"], "invalid")
+        self.request("PUT", task_url(skeleton), {"actual_start": "2026-12-24"})
+        self.assertEqual(self.request("GET", url)["tasks"][0]["actual_finish"], "2026-12-26")
+
+        # A partial plan propagates missing endpoints, never invents them
+        # from a prior summary or the stored relative offsets.
+        self.request("PUT", task_url(rebar), {"planned_start": None})
+        tree = self.request("GET", url)["tasks"][0]
+        self.assertIsNone(tree["planned_start"])
+        self.assertEqual(tree["planned_finish"], "2026-12-26")
+        self.assertIsNone(tree["duration"])
+        self.assertEqual(tree["planned_schedule_status"], "incomplete")
+        self.request("PUT", task_url(rebar), {"planned_start": "2026-12-19"})
+        self.assertEqual(self.request("GET", url)["tasks"][0]["duration"], 8)
+
+        # Detect a legacy reversed date, malformed date and duration mismatch,
+        # without erroring on the whole project or overwriting records.
+        for change in (
+            {"planned_finish": "2026-12-16"},
+            {"planned_finish": "bad-date"},
+            {"planned_finish": "2026-12-22"},
+        ):
+            with self.SessionLocal() as db:
+                row = db.get(self.Task, lean["id"])
+                for key, value in change.items():
+                    setattr(row, key, value)
+                db.commit()
+            before = raw_snapshot()
+            tree = self.request("GET", url)["tasks"][0]
+            self.assertEqual(tree["planned_schedule_status"], "invalid")
+            self.assertIsNone(tree["duration"])
+            rows = {row["id"]: row for row in self.request("GET", "/api/tasks")}
+            self.assertEqual(rows[lean["id"]]["planned_schedule_status"], "invalid")
+            self.assertEqual(raw_snapshot(), before)
+        with self.SessionLocal() as db:
+            row = db.get(self.Task, lean["id"])
+            row.planned_finish = "2026-12-20"
+            db.commit()
+        self.assertEqual(self.request("GET", url)["tasks"][0]["duration"], 8)
+
+        # Moving the last child must not reactivate an old stored plan.
+        legacy = self.task(pid, "OLD-PLAN", planned_start="2026-12-16", duration=2)
+        movable = self.task(pid, "MOVABLE", parent_task_id=legacy["id"])
+        self.request("PUT", task_url(movable), {"parent_task_id": None}, 409)
+        untouched = self.task(pid, "UNTOUCHED")
+        self.request("PUT", task_url(movable), {"parent_task_id": untouched["id"]}, 409)
+        movable2 = self.task(pid, "MOVABLE2", parent_task_id=untouched["id"],
+                             planned_start="2026-12-17", duration=1)
+        self.request("PUT", task_url(movable2), {"parent_task_id": None})
+        rows = {row["id"]: row for row in self.request("GET", "/api/tasks")}
+        self.assertEqual(rows[untouched["id"]]["cell_type"], "leaf")
+        self.assertIsNone(rows[untouched["id"]]["duration"])
 
     def test_multilevel_cell_progress_and_draft_weights(self):
         pid = self.project("CELLS")["id"]
@@ -427,6 +587,7 @@ class APIRegressionTests(unittest.TestCase):
                     self.Task(
                         project_id=pid, parent_task_id=group_task.id,
                         code=f"{group}-{i}", name=f"Cell {i}", weight=1, progress=50,
+                        duration=3, planned_start="2026-12-17", planned_finish="2026-12-20",
                     )
                     for i in range(100)
                 ])
@@ -442,6 +603,8 @@ class APIRegressionTests(unittest.TestCase):
         finally:
             event.remove(engine, "before_cursor_execute", count_select)
         self.assertEqual(tree["progress"], 50)
+        self.assertEqual(tree["duration"], 3)
+        self.assertEqual(tree["planned_schedule_status"], "complete")
         self.assertEqual(len(tree["children"]), 10)
         self.assertEqual(sum(len(row["children"]) for row in tree["children"]), 1000)
         self.assertLessEqual(len(selects), 4, f"Unexpected per-cell DB queries: {len(selects)}")

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import TaskExecutionReports from "../TaskExecutionReports";
-import { getTranslation, clampProgress, progressIssue } from "./utils";
+import { getTranslation, clampProgress, progressIssue, scheduleIssue } from "./utils";
 
 const EXECUTION_CONSTRAINT_TYPES = [
   "materials",
@@ -401,6 +401,8 @@ export default function TaskDetails({
   const progress = clampProgress(task.progress);
   const composite = task.cell_type === "composite" || Boolean(task.children?.length);
   const weight = Number(task.weight);
+  const planIssue = scheduleIssue(t, task, "planned");
+  const actualIssue = scheduleIssue(t, task, "actual");
 
   const updateField = (event) => {
     const { name, value, type, checked } = event.target;
@@ -450,7 +452,7 @@ export default function TaskDetails({
               : Number(form.duration);
 
           if (
-            duration !== null &&
+            !composite && duration !== null &&
             (!Number.isInteger(duration) || duration < 1)
           ) {
             throw new Error(
@@ -488,13 +490,18 @@ export default function TaskDetails({
         priority: form.priority,
         ...(!composite ? { progress_type: form.progress_type } : {}),
         include_in_progress: form.include_in_progress,
-        duration,
-        planned_start: form.planned_start || null,
-        planned_finish: form.planned_finish || null,
-        actual_start: form.actual_start || null,
-        actual_finish: form.actual_finish || null,
         weight: numericWeight,
       };
+
+      // Preserve untouched leaf dates (including malformed legacy values).
+      // Composite values are derived and must never be written back.
+      if (!composite) {
+        if (duration !== (task.duration ?? null)) payload.duration = duration;
+        for (const name of ["planned_start", "planned_finish", "actual_start", "actual_finish"]) {
+          const value = form[name] || null;
+          if (value !== (task[name] || null)) payload[name] = value;
+        }
+      }
 
       // Only manual progress is directly editable here.
       if (!composite && form.progress_type === "manual") {
@@ -696,11 +703,42 @@ export default function TaskDetails({
               ].map(([key, fallback, value]) => (
                 <div className="task-detail-item" key={key}>
                   <span>{getTranslation(t, key, fallback)}</span>
-                  <strong>{value || "-"}</strong>
+                  <strong>{value ?? "—"}</strong>
                 </div>
               ))}
             </div>
           </div>
+
+          {(composite || planIssue || actualIssue) && (
+            <div className="task-details-section">
+              {composite && <p className="cell-type-caption">{t("scheduleDerived")}</p>}
+              {planIssue && <p className="cell-progress-message">{planIssue}</p>}
+              {actualIssue && <p className="cell-progress-message">{actualIssue}</p>}
+            </div>
+          )}
+
+          {task.stored_schedule && (
+            <details className="task-details-section stored-cell-schedule">
+              <summary>{t("scheduleStoredValues")}</summary>
+              <p>{t("scheduleStoredNote")}</p>
+              <div className="task-details-grid">
+                {[
+                  ["scheduleDuration", "duration"],
+                  ["schedulePlannedStart", "planned_start"],
+                  ["schedulePlannedFinish", "planned_finish"],
+                  ["scheduleStartDay", "planned_start_day"],
+                  ["scheduleFinishDay", "planned_finish_day"],
+                  ["scheduleActualStart", "actual_start"],
+                  ["scheduleActualFinish", "actual_finish"],
+                ].filter(([, key]) => task.stored_schedule[key] != null).map(([label, key]) => (
+                  <div className="task-detail-item" key={key}>
+                    <span>{t(label)}</span>
+                    <strong><bdi>{task.stored_schedule[key]}</bdi></strong>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
 
           <div className="task-details-section">
             <h5>{getTranslation(t, "description", "Description")}</h5>
@@ -741,13 +779,13 @@ export default function TaskDetails({
                    composite || form.progress_type !== "manual")}
             {field(
                   getTranslation(t, "durationWorkingDays", "Duration (working days)"),
-                  "duration","number" )}
-            {field("Planned Start", "planned_start", "date")}
+                  "duration","number",null,composite )}
+            {field("Planned Start", "planned_start", "date", null, composite)}
             {field("Planned Finish","planned_finish","date",null,
-                   Boolean(form.planned_start) && Number.isInteger(Number(form.duration))
-                   && Number(form.duration) > 0 )}
-            {field("Actual Start", "actual_start", "date")}
-            {field("Actual Finish", "actual_finish", "date")}
+                   composite || (Boolean(form.planned_start) && Number.isInteger(Number(form.duration))
+                   && Number(form.duration) > 0) )}
+            {field("Actual Start", "actual_start", "date", null, composite)}
+            {field("Actual Finish", "actual_finish", "date", null, composite)}
 
             {field("Status", "status", "text", [
               { value: "not_started", label: "Not Started" },
@@ -789,6 +827,8 @@ export default function TaskDetails({
             />
             Include in project progress
           </label>
+
+          {composite && <p className="cell-type-caption">{t("scheduleDerived")}</p>}
 
           {(composite || form.progress_type !== "manual") && (
             <p>{composite ? t("cellDerivedProgress") : t("cellDirectDisabled")}</p>

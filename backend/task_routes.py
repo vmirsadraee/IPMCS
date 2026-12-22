@@ -20,14 +20,17 @@ from task_service import (
 
 from cell_service import (
     CellProgress, has_children, has_independent_execution, require_safe_parent,
-    require_safe_detach, validate_progress_input,
+    require_safe_detach, validate_progress_input, SCHEDULE_FIELDS,
 )
 
 router = APIRouter()
 
 
 def serialize_task(task: Task, cells: CellProgress):
-    return TaskResponse.model_validate(task).model_copy(update=cells.fields(task))
+    return TaskResponse.model_validate({
+        **{column.name: getattr(task, column.name) for column in Task.__table__.columns},
+        **cells.fields(task),
+    })
 
 
 # =========================================
@@ -275,6 +278,11 @@ def update_task(
     # is returned until the included weights total exactly 100.
     composite = has_children(db, task_id)
     if composite:
+        if task.model_fields_set.intersection(SCHEDULE_FIELDS):
+            raise HTTPException(
+                status_code=409,
+                detail="Composite cell dates and duration are calculated from children and cannot be entered directly.",
+            )
         if task.progress_type not in (None, "weighted") or task.progress is not None:
             raise HTTPException(
                 status_code=409,

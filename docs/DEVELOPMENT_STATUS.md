@@ -42,6 +42,70 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
+### Cellular schedule rollup --- 2026-12-22
+
+Prepared on the confirmed pushed checkpoint 43f0e5e. The same project
+snapshot now serves both authoritative cellular progress and schedule.
+
+- Composite planned start is the earliest child start and composite
+  planned finish the latest child finish. Each boundary is only returned
+  if that boundary is known for every child. No complete duration is
+  returned until the entire descendant plan is complete and valid.
+- Composite duration counts working days across the inclusive calendar
+  envelope, excluding Fridays. Concurrent tasks are not counted twice;
+  idle gaps inside that envelope count as scheduled span. This is not
+  total effort or a critical-path calculation. The helper uses full weeks
+  and at most six remaining days rather than iterating the entire range.
+- The partial-plan state is explicit, and invalid leaf dates, reversed
+  intervals, zero-working-day plans or mismatched stored duration/date
+  spans propagate invalid plan status. Leaf date entry/calculation
+  behavior itself remains unchanged. Manual date-only leaves can
+  contribute to a complete composite, even if their own duration is null.
+- Actual start is the earliest valid recorded child start. Actual finish
+  requires every descendant to have both actual dates and a valid
+  chronological interval. A missing actual start with an actual finish
+  is incomplete; invalid actual dates suppress the composite actual
+  envelope. Actual dates use calendar dates as recorded, not estimates
+  from progress or reports. Status and readiness remain separate.
+- Include all children independently of progress weights, including
+  excluded or zero-weight activities. Existing stored relative days
+  remain separate from calendar date projections; they are not yet
+  authoritative scheduling inputs.
+- Composite dates/duration are read-only in Task Details and direct
+  writes are rejected (HTTP 409). Legacy values are preserved as
+  stored_schedule, visible in the expandable Task Details history.
+  Legacy relative offsets of composites are not displayed as effective
+  offsets. Removing the last child of a composite with old stored
+  schedule or execution data is blocked pending explicit reconciliation.
+- Leaf stored values are not rewritten when another property is edited.
+  Stored malformed calendar strings remain available as history and
+  make the corresponding schedule status invalid.
+- The API changes the meaning of existing composite date and duration
+  fields to effective rollups and adds planned_schedule_status,
+  actual_schedule_status and stored_schedule. The frontend is updated
+  with the backend. There is no new DB column, migration or endpoint.
+- No CPM, resource leveling, relative scheduling editor, summary task
+  status aggregation or actual-duration metric is included yet.
+
+Verified against the exact 43f0e5e text baseline:
+
+| Check | Result |
+|---|---|
+| Python syntax | Passed |
+| Permanent API regression suite | All twelve test groups passed |
+| Working-day count | Inclusive spans, Friday, custom workweeks, reversed/large-boundary dates, inverse finish calculation |
+| Nested schedule | Overlap, gaps, incomplete/invalid propagation, actual completion, zero-weight/excluded activities |
+| Data integrity | Read-only observation and rejected writes preserve raw rows; safe restructuring, legacy offset preservation |
+| WBS scaling | 1,011 activities with planned dates and progress; no more than four SELECT queries |
+| Frontend production build | Passed |
+| Frontend lint | Six existing warnings, zero errors |
+| Chromium smoke test | Derived parent date/offset/duration, disabled fields, preserved stored record on rename, leaf editing and refresh, incomplete plan, Persian mobile display |
+
+Browser checks are targeted ad-hoc tests, not a permanent UI suite.
+The Persian mobile screenshot was visually reviewed. Tests use temporary databases. The new milestone still awaits local
+application, manual verification and commit/push. No real project data
+has been accessed or changed.
+
 ### Cellular progress and structural safety --- 2026-12-22
 
 The WBS is now an enforced cellular progress model. A task with children
@@ -97,8 +161,9 @@ Verification in the isolated Schedule baseline:
 All API and browser tests used temporary databases. Browser tests are
 targeted ad-hoc checks, not a permanent UI regression suite. The scaling
 check measures query counts, not a full large-project performance
-benchmark. Local application, real-data review and remote commit of
-this milestone have not been confirmed.
+benchmark. The user subsequently confirmed all ten API tests and the
+production build locally and pushed the milestone as 43f0e5e. Broader
+real-data regression testing remains unconfirmed.
 
 ### Read-only Schedule table --- 2026-12-22
 
@@ -154,7 +219,8 @@ Verified in an isolated copy of main at da5c4c2:
 API and browser testing used fresh temporary SQLite databases. The
 browser script is an ad-hoc smoke test, not a committed automated UI
 test. Large-project performance and other browsers have not been
-benchmarked. The proposed patch awaits local application and review.
+benchmarked. The table was subsequently pushed with the cellular
+progress milestone as 43f0e5e.
 
 ### Project calendar reference --- 2026-12-22
 
@@ -248,13 +314,11 @@ calculation, duration changes, and manual planned finish.
 ## 3. Current Git Working Tree
 
 The last confirmed committed and pushed checkpoint on main is
-`da5c4c2` (Add project calendar reference and relative working day
-calculations). The read-only Schedule patch is based on that
-checkpoint. The cellular milestone is prepared on top of Schedule.
-Two alternative patches are available: cumulative from da5c4c2
-(including Schedule) or incremental after the exact Schedule patch.
-Use only one, verify local Git status and apply --check before applying.
-Neither later milestone is confirmed pushed.
+`43f0e5e` (Implement hierarchical cellular progress engine and schedule
+view). Local and remote main were clean and synchronized after the
+user's push. The cellular schedule rollup patch is based on this exact
+checkpoint. Verify local Git status and apply --check before applying.
+The new rollup is not confirmed committed or pushed.
 
 ### Git safety rules
 
@@ -291,8 +355,10 @@ Removing duration or planned start enables manual entry.
 The backend calculates planned finish after Save.
 Live calculation before Save is not implemented.
 
-The Schedule tab now provides a read-only hierarchical schedule table.
-It is not a full schedule-management or CPM interface.
+The Schedule tab provides a read-only hierarchical schedule table.
+Composite dates and duration are now derived in the backend, and legacy
+summary schedules are preserved separately. It is not a full schedule-
+management or CPM interface.
 
 The page is now a coordinator for shared project data, navigation,
 selection, expansion state and refresh callbacks. Related UI is grouped
@@ -302,7 +368,7 @@ in `frontend/src/pages/project-details/`:
 - `TaskDetails.jsx`: task details, edit/save behavior and execution constraints.
 - `ProjectSummaryTabs.jsx`: Overview and remaining placeholder tabs.
 - `ScheduleSection.jsx`: read-only schedule table and display rules.
-- `utils.js`: shared translation and progress-display helpers.
+- `utils.js`: shared translation, progress and schedule-display helpers.
 
 `ProjectDetails.css` contains the new table and active-tab styles.
 `TaskExecutionReports.jsx` now supports historical read-only reports and
@@ -320,8 +386,8 @@ about 800 nonblank lines, to keep closely related WBS behavior together.
 - `execution_routes.py`: quantities, quantity history and execution reporting.
 - `task_service.py`: shared task helpers, readiness, dependency cycles
   and planned finish.
-- `cell_service.py`: structural safety, effective progress calculation and
-  cached per-project cellular progress snapshot.
+- `cell_service.py`: structural safety, effective progress and schedule
+  calculation using a shared cached per-project snapshot.
 - `database.py`: existing engine and session factory, plus the shared
   `get_db` dependency; `main.get_db` remains available for test overrides.
 
@@ -402,11 +468,10 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Apply the appropriate cellular patch (including Schedule if needed),
-verify locally, then review, commit and push. The next proposed objective is
-to agree on authoritative relative scheduling inputs, task and
-summary semantics, dependency/lag calculations and validation before
-implementing an editable schedule and scheduling network. Do not
+Apply the cellular schedule rollup patch, verify locally, then review,
+commit and push. The next objective is to agree on authoritative relative
+scheduling inputs and dependency/lag calculations before implementing an
+editable schedule and scheduling network. Do not
 silently convert existing absolute dates into stored relative days.
 
 Future objectives should be selected one at a time. Public holidays,

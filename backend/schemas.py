@@ -101,7 +101,31 @@ class TaskUpdate(BaseModel):
     notes: str | None = None
 
 
-class TaskResponse(BaseModel):
+class StoredTaskSchedule(BaseModel):
+    # Raw historical values, including malformed legacy dates if present.
+    duration: int | None = None
+    planned_start: str | None = None
+    planned_finish: str | None = None
+    actual_start: str | None = None
+    actual_finish: str | None = None
+    planned_start_day: int | None = None
+    planned_finish_day: int | None = None
+
+
+class TaskScheduleResponse(BaseModel):
+    duration: int | None = None
+    planned_start: date | None = None
+    planned_finish: date | None = None
+    actual_start: date | None = None
+    actual_finish: date | None = None
+    planned_start_day: int | None = None
+    planned_finish_day: int | None = None
+    planned_schedule_status: str = "incomplete"
+    actual_schedule_status: str = "not_started"
+    stored_schedule: StoredTaskSchedule | None = None
+
+
+class TaskResponse(TaskScheduleResponse):
     id: int
     project_id: int
     parent_task_id: int | None = None
@@ -116,12 +140,6 @@ class TaskResponse(BaseModel):
     progress_type: str
     include_in_progress: bool
 
-    duration: int | None = None
-    planned_start: date | None = None
-    planned_finish: date | None = None
-
-    actual_start: date | None = None
-    actual_finish: date | None = None
 
     progress: float | None
     cell_type: str = "leaf"
@@ -356,24 +374,16 @@ class TaskProgressHistoryResponse(BaseModel):
 # WBS Tree
 # =========================================
 
-class WBSTaskResponse(BaseModel):
+class WBSTaskResponse(TaskScheduleResponse):
     id: int
     project_id: int
     parent_task_id: int | None = None
 
     code: str
     name: str
-    duration: int | None = None
-    planned_start: date | None = None
-    planned_finish: date | None = None
-    # Keep stored relative values separate from read-only calendar projections.
-    planned_start_day: int | None = None
-    planned_finish_day: int | None = None
+    # Read-only calendar projections (stored offsets stay separate).
     planned_start_day_from_date: int | None = None
     planned_finish_day_from_date: int | None = None
-
-    actual_start: date | None = None
-    actual_finish: date | None = None
 
     status: str
     execution_state: str

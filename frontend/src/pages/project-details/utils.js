@@ -32,3 +32,20 @@ export function progressIssue(t, status, totalWeight) {
       return "";
   }
 }
+
+
+export function scheduleIssue(t, task, phase) {
+  if (phase === "planned") {
+    if (task.planned_schedule_status === "invalid") return t("scheduleInvalidPlan");
+    if (task.cell_type === "composite" && task.planned_schedule_status === "incomplete") {
+      return t("scheduleIncompletePlan");
+    }
+  } else {
+    if (task.actual_schedule_status === "invalid") return t("scheduleInvalidActual");
+    if (task.actual_schedule_status === "incomplete") return t("scheduleIncompleteActual");
+    if (task.cell_type === "composite" && task.actual_schedule_status === "in_progress") {
+      return t("scheduleAwaitingFinish");
+    }
+  }
+  return "";
+}

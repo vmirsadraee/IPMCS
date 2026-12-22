@@ -776,29 +776,23 @@ def get_project_wbs(
     def build_task_tree(task: Task):
         children = cells.children[task.id]
 
+        fields = cells.fields(task)
         return WBSTaskResponse(
             id=task.id,
             project_id=task.project_id,
             parent_task_id=task.parent_task_id,
             code=task.code,
             name=task.name,
-            duration=task.duration,
-            planned_start=task.planned_start,
-            planned_finish=task.planned_finish,
-            planned_start_day=task.planned_start_day,
-            planned_finish_day=task.planned_finish_day,
             planned_start_day_from_date=project_day_from_planned_date(
-                project.start_date, task.planned_start,
+                project.start_date, fields["planned_start"],
             ),
             planned_finish_day_from_date=project_day_from_planned_date(
-                project.start_date, task.planned_finish,
+                project.start_date, fields["planned_finish"],
             ),
-            actual_start=task.actual_start,
-            actual_finish=task.actual_finish,
             status=task.status,
             execution_state=task.execution_state,
             priority=task.priority,
-            **cells.fields(task),
+            **fields,
             weight=round(float(task.weight), 3),
             include_in_progress=task.include_in_progress,
             children=[

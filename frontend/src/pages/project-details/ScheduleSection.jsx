@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { progressIssue } from "./utils";
+import { progressIssue, scheduleIssue } from "./utils";
 
 // Preserve the exact WBS order and the expansion state shared with WBS.
 // An iterative traversal avoids recursion in the table renderer.
@@ -81,6 +81,8 @@ export default function ScheduleSection({
                 {rows.map(({ task, depth }) => {
                   const summary = Boolean(task.children?.length);
                   const expanded = expandedTasks.has(task.id);
+                  const planIssue = scheduleIssue(t, task, "planned");
+                  const actualIssue = scheduleIssue(t, task, "actual");
                   return (
                     <tr key={task.id} className={summary ? "schedule-summary-row" : undefined}>
                       <th scope="row">
@@ -105,10 +107,14 @@ export default function ScheduleSection({
                               <bdi>{task.code}</bdi>
                               {summary && <> · {t("scheduleSummary")}</>}
                             </small>
+                            {task.stored_schedule && <small>{t("scheduleStoredValues")}</small>}
                           </div>
                         </div>
                       </th>
-                      <td><span dir="ltr">{task.duration ?? "—"}</span></td>
+                      <td className={planIssue ? "schedule-day-warning" : undefined}>
+                        <span dir="ltr">{task.duration ?? "—"}</span>
+                        {planIssue && <small>{planIssue}</small>}
+                      </td>
                       <ScheduleDay
                         stored={task.planned_start_day}
                         calculated={task.planned_start_day_from_date}
@@ -126,7 +132,10 @@ export default function ScheduleSection({
                       <td><span dir="ltr">{task.planned_start ?? "—"}</span></td>
                       <td><span dir="ltr">{task.planned_finish ?? "—"}</span></td>
                       <td><span dir="ltr">{task.actual_start ?? "—"}</span></td>
-                      <td><span dir="ltr">{task.actual_finish ?? "—"}</span></td>
+                      <td className={actualIssue ? "schedule-day-warning" : undefined}>
+                        <span dir="ltr">{task.actual_finish ?? "—"}</span>
+                        {actualIssue && <small>{actualIssue}</small>}
+                      </td>
                       <td>
                         <span dir="ltr">{task.progress != null ? `${task.progress}%` : "—"}</span>
                         {task.progress == null && (

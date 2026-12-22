@@ -1,10 +1,13 @@
-"""Hierarchy-driven progress and safe structural transitions.
+"""Hierarchy-driven progress, schedule and safe structural transitions.
 
 Read models never overwrite raw task values, historical quantities or reports.
 A snapshot reads a project's tasks and latest quantities once and caches rollups.
 """
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import date
+
+from calendar_service import count_working_days
 
 from fastapi import HTTPException
 from sqlalchemy import func
@@ -23,6 +26,157 @@ class ProgressResult:
     total_weight: float | None = None
 
 
+# Keep calendar and execution date rollups independent of progress weights.
+# Stored relative days are not scheduling inputs in this milestone.
+SCHEDULE_FIELDS = (
+    "duration", "planned_start", "planned_finish", "actual_start", "actual_finish",
+)
+STORED_SCHEDULE_FIELDS = SCHEDULE_FIELDS + ("planned_start_day", "planned_finish_day")
+
+
+@dataclass(frozen=True)
+class ScheduleResult:
+    duration: int | None = None
+    planned_start: date | None = None
+    planned_finish: date | None = None
+    actual_start: date | None = None
+    actual_finish: date | None = None
+    planned_status: str = "incomplete"
+    actual_status: str = "not_started"
+
+
+def read_date(value):
+    if isinstance(value, date) or value is None:
+        return value
+    try:
+        return date.fromisoformat(value)
+    except (ValueError, TypeError):
+        return None
+
+
+def leaf_schedule(task: Task) -> ScheduleResult:
+    start, finish, actual_start, actual_finish = (
+        read_date(getattr(task, name)) for name in SCHEDULE_FIELDS[1:]
+    )
+    bad_planned = (
+        (task.planned_start is not None and start is None)
+        or (task.planned_finish is not None and finish is None)
+    )
+    bad_actual = (
+        (task.actual_start is not None and actual_start is None)
+        or (task.actual_finish is not None and actual_finish is None)
+    )
+    planned_status = "incomplete"
+    if bad_planned:
+        planned_status = "invalid"
+    elif start is not None and finish is not None:
+        if finish < start:
+            planned_status = "invalid"
+        else:
+            span = count_working_days(start, finish)
+            planned_status = (
+                "invalid" if span == 0 or (
+                    task.duration is not None and task.duration != span
+                ) else "complete"
+            )
+
+    if bad_actual or (
+        actual_start is not None and actual_finish is not None
+        and actual_finish < actual_start
+    ):
+        actual_status = "invalid"
+    elif actual_finish is not None:
+        actual_status = "complete" if actual_start is not None else "incomplete"
+    else:
+        actual_status = "in_progress" if actual_start is not None else "not_started"
+
+    # Preserve the leaf's own editable duration, even when no duration was entered.
+    return ScheduleResult(task.duration, start, finish, actual_start, actual_finish,
+                          planned_status, actual_status)
+
+
+class CellSchedule:
+    """Cached read-only dates from all descendants, regardless of progress weight."""
+
+    def __init__(self, children):
+        self.children = children
+        self._results = {}
+        self._visiting = set()
+
+    def result(self, task: Task) -> ScheduleResult:
+        if task.id in self._results:
+            return self._results[task.id]
+        if task.id in self._visiting:
+            return ScheduleResult(planned_status="invalid", actual_status="invalid")
+        self._visiting.add(task.id)
+        try:
+            children = self.children[task.id]
+            result = (
+                self.rollup([self.result(child) for child in children])
+                if children else leaf_schedule(task)
+            )
+            self._results[task.id] = result
+            return result
+        finally:
+            self._visiting.remove(task.id)
+
+    @staticmethod
+    def rollup(children: list[ScheduleResult]) -> ScheduleResult:
+        # A partial plan never masquerades as a complete time envelope.
+        duration = start = finish = None
+        if any(child.planned_status == "invalid" for child in children):
+            planned_status = "invalid"
+        else:
+            starts = [child.planned_start for child in children if child.planned_start is not None]
+            finishes = [child.planned_finish for child in children if child.planned_finish is not None]
+            start = min(starts) if len(starts) == len(children) else None
+            finish = max(finishes) if len(finishes) == len(children) else None
+            planned_status = "incomplete"
+            if all(child.planned_status == "complete" for child in children):
+                duration = count_working_days(start, finish)
+                planned_status = "complete"
+
+        actual_start = actual_finish = None
+        if any(child.actual_status == "invalid" for child in children):
+            actual_status = "invalid"
+        else:
+            actual_starts = [child.actual_start for child in children if child.actual_start is not None]
+            actual_start = min(actual_starts, default=None)
+            if all(child.actual_status == "complete" for child in children):
+                actual_finish = max(child.actual_finish for child in children)
+                actual_status = "complete"
+            elif any(child.actual_status == "incomplete" for child in children):
+                actual_status = "incomplete"
+            else:
+                actual_status = "in_progress" if actual_start is not None else "not_started"
+
+        return ScheduleResult(duration, start, finish, actual_start, actual_finish,
+                              planned_status, actual_status)
+
+    def fields(self, task: Task) -> dict:
+        result = self.result(task)
+        composite = bool(self.children[task.id])
+        raw = {
+            name: (str(value) if name.endswith(("_start", "_finish")) and value is not None else value)
+            for name in STORED_SCHEDULE_FIELDS
+            for value in [getattr(task, name)]
+        }
+        malformed = any(
+            raw[name] is not None and getattr(result, name) is None
+            for name in SCHEDULE_FIELDS[1:]
+        )
+        return {
+            **{name: getattr(result, name) for name in SCHEDULE_FIELDS},
+            "planned_start_day": None if composite else task.planned_start_day,
+            "planned_finish_day": None if composite else task.planned_finish_day,
+            "planned_schedule_status": result.planned_status,
+            "actual_schedule_status": result.actual_status,
+            "stored_schedule": raw if (composite or malformed) and any(
+                value is not None for value in raw.values()
+            ) else None,
+        }
+
+
 class CellProgress:
     def __init__(self, db: Session, project_id: int | None = None):
         query = db.query(Task)
@@ -38,6 +192,7 @@ class CellProgress:
             self.children[task.parent_task_id].append(task)
 
         latest = quantities.group_by(TaskQuantity.task_id).subquery()
+        self.schedule = CellSchedule(self.children)
         self.quantities = {
             quantity.task_id: quantity
             for quantity in db.query(TaskQuantity).join(
@@ -119,6 +274,7 @@ class CellProgress:
     def fields(self, task: Task) -> dict:
         result = self.result(task)
         return {
+            **self.schedule.fields(task),
             "cell_type": "composite" if self.children[task.id] else "leaf",
             "progress_type": self.method(task),
             "stored_progress_type": task.progress_type,
@@ -168,10 +324,14 @@ def require_safe_parent(db: Session, parent: Task):
 
 
 def require_safe_detach(db: Session, old_parent: Task, child_id: int):
-    if not has_children(db, old_parent.id, excluding_id=child_id) and has_independent_execution(db, old_parent):
+    if not has_children(db, old_parent.id, excluding_id=child_id) and (
+        has_independent_execution(db, old_parent) or any(
+            getattr(old_parent, name) is not None for name in STORED_SCHEDULE_FIELDS
+        )
+    ):
         raise HTTPException(
             status_code=409,
-            detail="Cannot remove the last child of a composite with legacy execution data. Review its records before restructuring.",
+            detail="Cannot remove the last child of a composite with legacy execution or schedule data. Review its records before restructuring.",
         )
 
 
