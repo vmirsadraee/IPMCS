@@ -1,9 +1,10 @@
-import { getTranslation } from "./utils";
+import { getTranslation, progressIssue } from "./utils";
 
 export default function ProjectSummaryTabs({
   activeTab,
   project,
   overallProgress,
+  progressStatus,
   totalWeight,
   topLevelTaskCount,
   t,
@@ -167,10 +168,7 @@ export default function ProjectSummaryTabs({
 
 
                   <strong className="project-overview-progress-value">
-                    {overallProgress.toFixed(
-                      1
-                    )}
-                    %
+                    {overallProgress == null ? "—" : `${overallProgress.toFixed(1)}%`}
                   </strong>
 
                 </div>
@@ -182,12 +180,18 @@ export default function ProjectSummaryTabs({
                     className="project-overview-progress-fill"
                     style={{
                       width:
-                        `${overallProgress}%`,
+                        `${overallProgress ?? 0}%`,
                     }}
                   />
 
                 </div>
 
+
+                {overallProgress == null && (
+                  <p className="cell-progress-message">
+                    {progressIssue(t, progressStatus, totalWeight) || t("cellProgressUnavailable")}
+                  </p>
+                )}
 
                 <div className="project-overview-metrics">
 
@@ -249,44 +253,6 @@ export default function ProjectSummaryTabs({
               </div>
 
             </section>
-
-          </div>
-
-        )}
-
-
-        {/* ===================================
-            Schedule
-        =================================== */}
-
-        {activeTab ===
-          "schedule" && (
-
-          <div className="project-control-placeholder">
-
-            <span className="project-section-eyebrow">
-              {getTranslation(
-                t,
-                "schedule",
-                "Schedule"
-              )}
-            </span>
-
-            <h3>
-              {getTranslation(
-                t,
-                "scheduleComingSoon",
-                "Schedule Control"
-              )}
-            </h3>
-
-            <p>
-              {getTranslation(
-                t,
-                "scheduleComingSoonDescription",
-                "Schedule management will be connected to project tasks and dependencies."
-              )}
-            </p>
 
           </div>
 

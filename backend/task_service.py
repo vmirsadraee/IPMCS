@@ -2,9 +2,9 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from datetime import date
 from calendar_service import calculate_finish_date
+from cell_service import CellProgress
 from models import (
     Task,
-    TaskQuantity,
     TaskDependency,
     TaskExecutionConstraint,
 )
@@ -49,108 +49,10 @@ def resolve_planned_finish(
 # Calculate Task Progress - Recursive
 # =========================================
 
-def calculate_task_progress(
-    task: Task,
-    db: Session,
-) -> float:
+def calculate_task_progress(task: Task, db: Session) -> float | None:
+    """Compatibility entry point; aggregate routes share one CellProgress snapshot."""
+    return CellProgress(db, task.project_id).result(task).progress
 
-    # -----------------------------------------
-    # Manual Progress
-    # -----------------------------------------
-
-    if task.progress_type == "manual":
-        return float(task.progress)
-
-    # -----------------------------------------
-    # Quantity Progress
-    # -----------------------------------------
-
-    if task.progress_type == "quantity":
-
-        quantity = (
-            db.query(TaskQuantity)
-            .filter(TaskQuantity.task_id == task.id)
-            .order_by(TaskQuantity.id.desc())
-            .first()
-        )
-
-        if quantity is None:
-            return 0
-
-        planned = float(quantity.planned_quantity)
-        actual = float(quantity.actual_quantity)
-
-        if planned <= 0:
-            return 0
-
-        return min(
-            (actual / planned) * 100,
-            100,
-        )
-
-    # -----------------------------------------
-    # Weighted Progress - Recursive
-    # -----------------------------------------
-
-    if task.progress_type == "weighted":
-
-        children = (
-            db.query(Task)
-            .filter(
-                Task.parent_task_id == task.id,
-                Task.include_in_progress.is_(True),
-            )
-            .order_by(Task.id)
-            .all()
-        )
-
-        if not children:
-            return 0
-
-        total_weight = sum(
-            float(child.weight)
-            for child in children
-        )
-
-        if round(total_weight, 3) != 100:
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    "Child task weights must total 100. "
-                    f"Task {task.id} total weight: "
-                    f"{total_weight}"
-                ),
-            )
-
-        weighted_progress = 0
-
-        for child in children:
-
-            child_progress = calculate_task_progress(
-                child,
-                db,
-            )
-
-            weighted_progress += (
-                child_progress
-                * float(child.weight)
-                / 100
-            )
-
-        return round(weighted_progress, 2)
-
-    # -----------------------------------------
-    # Unsupported Progress Type
-    # -----------------------------------------
-
-    raise HTTPException(
-        status_code=400,
-        detail=(
-            "Unsupported progress_type. "
-            "Allowed values are: "
-            "manual, quantity, weighted"
-        ),
-    )
 
 # =========================================
 # Dependency Validation

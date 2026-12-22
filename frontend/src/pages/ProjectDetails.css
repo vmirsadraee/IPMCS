@@ -1231,3 +1231,252 @@
     width: 100%;
   }
 }
+
+
+/* =========================================================
+   Read-only schedule
+   ========================================================= */
+
+.project-details-page .schedule-section {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 20px;
+}
+
+.project-details-page .schedule-reference {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  color: #334155;
+  font-size: 14px;
+}
+
+.project-details-page .schedule-note {
+  margin: 8px 0 16px;
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.project-details-page .schedule-legend {
+  margin: 12px 0 0;
+}
+
+.project-details-page .schedule-table-scroll {
+  max-width: 100%;
+  max-height: min(68vh, 660px);
+  overflow: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  isolation: isolate;
+}
+
+.project-details-page .schedule-table-scroll:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 3px;
+}
+
+.project-details-page .schedule-table {
+  width: 100%;
+  min-width: 1080px;
+  border-collapse: separate;
+  border-spacing: 0;
+  color: #334155;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-details-page .schedule-table th,
+.project-details-page .schedule-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #e2e8f0;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.project-details-page .schedule-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #eaf0f6;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.project-details-page .schedule-table tr > :first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  width: 250px;
+  min-width: 250px;
+  max-width: 250px;
+  background: #fff;
+  border-inline-end: 1px solid #e2e8f0;
+  text-align: start;
+}
+
+.project-details-page .schedule-table thead tr > :first-child {
+  z-index: 3;
+  background: #eaf0f6;
+}
+
+.project-details-page .schedule-table tbody tr:not(.schedule-summary-row):nth-child(even) > * {
+  background: #f8fafc;
+}
+
+.project-details-page .schedule-table tbody .schedule-summary-row > * {
+  background: #f0f4f8;
+  font-weight: 600;
+}
+
+.project-details-page .schedule-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.project-details-page .schedule-activity {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.project-details-page .schedule-activity-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.project-details-page .schedule-activity-label strong {
+  display: block;
+  line-height: 1.4;
+}
+
+.project-details-page .schedule-activity-label small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #64748b;
+}
+
+.project-details-page .schedule-toggle,
+.project-details-page .schedule-toggle-spacer {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+}
+
+.project-details-page .schedule-toggle {
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 0;
+  background: #fff;
+  color: #334155;
+  line-height: 1;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.project-details-page .schedule-toggle:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.project-details-page .schedule-table td > span {
+  white-space: nowrap;
+}
+
+.project-details-page .schedule-day-warning small {
+  display: block;
+  margin-top: 4px;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.project-details-page .schedule-empty {
+  padding: 24px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  text-align: center;
+  color: #64748b;
+}
+
+@media (max-width: 600px) {
+  .project-details-page .schedule-table {
+    min-width: 1000px;
+  }
+
+  .project-details-page .schedule-table tr > :first-child {
+    width: 158px;
+    min-width: 158px;
+    max-width: 158px;
+  }
+
+  .project-details-page .schedule-table td,
+  .project-details-page .schedule-table th {
+    padding: 8px;
+  }
+}
+
+/* The active project tab remains identifiable when the tab list scrolls. */
+.project-details-page .project-control-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid #e2e8f0;
+  scrollbar-width: thin;
+}
+
+.project-details-page .project-control-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 10px 15px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: #64748b;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.project-details-page .project-control-tab.active {
+  border-bottom-color: #2563eb;
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.project-details-page .project-control-tab:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
+}
+
+@media (max-width: 768px) {
+  .project-details-page .schedule-section {
+    margin: 0;
+    padding: 16px 12px;
+  }
+}
+
+
+/* Structural progress: an unknown percentage must not look like 0%. */
+.project-details-page .cell-progress-message {
+  display: block;
+  margin: 4px 0;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.project-details-page .cell-type-caption {
+  margin: 0 0 8px;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.5;
+}

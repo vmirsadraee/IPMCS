@@ -162,3 +162,25 @@ def working_day_offset_from_date(
         (project_start.weekday() + index) % 7 in days
         for index in range(remaining)
     )
+
+
+def project_day_from_planned_date(
+    project_start: date | None,
+    planned_date: date | str | None,
+) -> int | None:
+    """Read-only projection of a stored calendar date onto the simple calendar.
+
+    Missing reference/dates, non-working targets and dates before the
+    reference have no valid offset. Do not shift dates or mutate a task.
+    Use the same default working week as calculate_finish_date; custom
+    calendars and holiday exceptions are not yet active.
+    """
+    if project_start is None or planned_date is None:
+        return None
+
+    try:
+        if isinstance(planned_date, str):
+            planned_date = date.fromisoformat(planned_date)
+        return working_day_offset_from_date(project_start, planned_date)
+    except ValueError:
+        return None

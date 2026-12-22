@@ -1,6 +1,6 @@
 import { useState } from "react";
 import TaskDetails from "./TaskDetails";
-import { getTranslation, clampProgress } from "./utils";
+import { getTranslation, clampProgress, progressIssue } from "./utils";
 
 // =========================================
 // Add Child Task Form
@@ -551,8 +551,8 @@ function WBSTaskRow({
 
                   {getTranslation(
                     t,
-                    "wbsGroup",
-                    "Group"
+                    "cellComposite",
+                    "Composite cell"
                   )}
 
                 </span>
@@ -595,18 +595,24 @@ function WBSTaskRow({
           <div className="wbs-progress-header">
 
             <span className="wbs-progress-value">
-              {progress.toFixed(1)}%
+              {progress == null ? "—" : `${progress.toFixed(1)}%`}
             </span>
 
           </div>
 
+
+          {progress == null && (
+            <small className="cell-progress-message">
+              {progressIssue(t, task.progress_status, task.child_weight_total) || t("cellProgressUnavailable")}
+            </small>
+          )}
 
           <div className="wbs-progress-track">
 
             <div
               className="wbs-progress-fill"
               style={{
-                width: `${progress}%`,
+                width: `${progress ?? 0}%`,
               }}
             />
 

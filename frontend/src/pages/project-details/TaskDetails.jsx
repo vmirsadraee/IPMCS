@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import TaskExecutionReports from "../TaskExecutionReports";
-import { getTranslation, clampProgress } from "./utils";
+import { getTranslation, clampProgress, progressIssue } from "./utils";
 
 const EXECUTION_CONSTRAINT_TYPES = [
   "materials",
@@ -389,7 +389,7 @@ export default function TaskDetails({
     planned_finish: task.planned_finish ?? task.planned_end ?? "",
     actual_start: task.actual_start ?? "",
     actual_finish: task.actual_finish ?? task.actual_end ?? "",
-    progress: Number(task.progress ?? 0),
+    progress: task.progress == null ? "" : Number(task.progress),
     weight: Number(task.weight ?? 0),
   });
 
@@ -399,6 +399,7 @@ export default function TaskDetails({
   if (!task) return null;
 
   const progress = clampProgress(task.progress);
+  const composite = task.cell_type === "composite" || Boolean(task.children?.length);
   const weight = Number(task.weight);
 
   const updateField = (event) => {
@@ -425,7 +426,7 @@ export default function TaskDetails({
       planned_finish: task.planned_finish ?? task.planned_end ?? "",
       actual_start: task.actual_start ?? "",
       actual_finish: task.actual_finish ?? task.actual_end ?? "",
-      progress: Number(task.progress ?? 0),
+      progress: task.progress == null ? "" : Number(task.progress),
       weight: Number(task.weight ?? 0),
     });
 
@@ -470,8 +471,8 @@ export default function TaskDetails({
       }
 
       if (
-        form.progress_type === "manual" &&
-        (!Number.isFinite(numericProgress) ||
+        !composite && form.progress_type === "manual" &&
+        (form.progress === "" || !Number.isInteger(numericProgress) ||
           numericProgress < 0 ||
           numericProgress > 100)
       ) {
@@ -485,7 +486,7 @@ export default function TaskDetails({
         notes: form.notes || null,
         status: form.status,
         priority: form.priority,
-        progress_type: form.progress_type,
+        ...(!composite ? { progress_type: form.progress_type } : {}),
         include_in_progress: form.include_in_progress,
         duration,
         planned_start: form.planned_start || null,
@@ -496,7 +497,7 @@ export default function TaskDetails({
       };
 
       // Only manual progress is directly editable here.
-      if (form.progress_type === "manual") {
+      if (!composite && form.progress_type === "manual") {
         payload.progress = numericProgress;
       }
 
@@ -635,7 +636,7 @@ export default function TaskDetails({
 
             <div className="task-detail-item">
               <span>{getTranslation(t, "progress", "Progress")}</span>
-              <strong>{progress.toFixed(1)}%</strong>
+              <strong>{progress == null ? "—" : `${progress.toFixed(1)}%`}</strong>
             </div>
 
             <div className="task-detail-item">
@@ -647,15 +648,29 @@ export default function TaskDetails({
           </div>
 
           <div className="task-details-progress">
+            <p className="cell-type-caption">
+              {composite ? t("cellComposite") : t("cellLeaf")}
+              {composite && <> · {t("cellDerivedProgress")}</>}
+            </p>
+            {progress == null && (
+              <p className="cell-progress-message">
+                {progressIssue(t, task.progress_status, task.child_weight_total) || t("cellProgressUnavailable")}
+              </p>
+            )}
+            {composite && Number(task.stored_progress) !== 0 && (
+              <p className="cell-progress-message">
+                {t("cellLegacyProgress")}: {task.stored_progress}%
+              </p>
+            )}
             <div className="task-details-progress-header">
               <span>{getTranslation(t, "progress", "Progress")}</span>
-              <strong>{progress.toFixed(1)}%</strong>
+              <strong>{progress == null ? "—" : `${progress.toFixed(1)}%`}</strong>
             </div>
 
             <div className="project-overview-progress-track">
               <div
                 className="project-overview-progress-fill"
-                style={{ width: `${progress}%` }}
+                style={{ width: `${progress ?? 0}%` }}
               />
             </div>
           </div>
@@ -723,7 +738,7 @@ export default function TaskDetails({
             {field("Task Name", "name")}
             {field("Weight (%)", "weight", "number")}
             {field("Progress (%)","progress","number",null,
-                   form.progress_type !== "manual")}
+                   composite || form.progress_type !== "manual")}
             {field(
                   getTranslation(t, "durationWorkingDays", "Duration (working days)"),
                   "duration","number" )}
@@ -747,11 +762,18 @@ export default function TaskDetails({
               { value: "high", label: "High" },
             ])}
 
-            {field("Progress Type", "progress_type", "text", [
-              { value: "manual", label: "Manual" },
-              { value: "quantity", label: "Quantity" },
-              { value: "weighted", label: "Weighted" },
-            ])}
+            {field("Progress Type", "progress_type", "text",
+              composite
+                ? [{ value: "weighted", label: t("cellDerivedProgress") }]
+                : [
+                    { value: "manual", label: t("cellManual") },
+                    { value: "quantity", label: t("cellQuantity") },
+                    ...(task.progress_type === "weighted"
+                      ? [{ value: "weighted", label: t("cellAwaitingChildren") }]
+                      : []),
+                  ],
+              composite
+            )}
 
             {field("Description", "description", "textarea")}
             {field("Notes", "notes", "textarea")}
@@ -768,11 +790,8 @@ export default function TaskDetails({
             Include in project progress
           </label>
 
-          {form.progress_type !== "manual" && (
-            <p>
-              Progress is controlled by the selected progress method.
-              Direct progress entry is disabled.
-            </p>
+          {(composite || form.progress_type !== "manual") && (
+            <p>{composite ? t("cellDerivedProgress") : t("cellDirectDisabled")}</p>
           )}
 
           {error && (
@@ -803,9 +822,14 @@ export default function TaskDetails({
         onConstraintsChanged={onConstraintsChanged}
       />
 
-      {task.progress_type === "quantity" && (
+      {(task.progress_type === "quantity" || (composite && task.stored_progress_type === "quantity")) && (
         <div className="task-details-section">
-          <TaskExecutionReports taskId={task.id} t={t} />
+          <TaskExecutionReports
+            taskId={task.id}
+            t={t}
+            readOnly={composite}
+            onReportsChanged={onConstraintsChanged}
+          />
         </div>
       )}
     </div>

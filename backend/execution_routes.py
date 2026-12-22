@@ -21,7 +21,7 @@ from schemas import (
     TaskExecutionReportResponse,
     TaskExecutionReportHistoryResponse,
 )
-from task_service import calculate_task_progress
+from cell_service import CellProgress, has_children, require_leaf
 
 
 router = APIRouter()
@@ -73,6 +73,7 @@ def create_task_quantity(
             detail="Task not found",
         )
 
+    require_leaf(db, task.id)
     new_quantity = TaskQuantity(
         task_id=quantity.task_id,
         unit=quantity.unit,
@@ -113,6 +114,7 @@ def update_task_quantity(
             detail="Task quantity not found",
         )
 
+    require_leaf(db, existing_quantity.task_id)
     old_actual_quantity = float(
         existing_quantity.actual_quantity
     )
@@ -213,95 +215,24 @@ def get_task_progress(
             detail="Task not found",
         )
 
-    progress = calculate_task_progress(
-        task,
-        db,
-    )
+    cells = CellProgress(db, task.project_id)
+    result = cells.result(task)
+    method = cells.method(task)
+    quantity = cells.quantities.get(task.id) if method == "quantity" else None
+    planned = float(quantity.planned_quantity) if quantity else None
+    actual = float(quantity.actual_quantity) if quantity else None
 
-    # -----------------------------------------
-    # Manual
-    # -----------------------------------------
+    return {
+        "task_id": task.id,
+        "progress_type": method,
+        "cell_type": "composite" if cells.children[task.id] else "leaf",
+        "progress_status": result.status,
+        "planned_quantity": planned,
+        "actual_quantity": actual,
+        "progress": result.progress,
+        "quantity_variance": round(actual - planned, 2) if quantity else None,
+    }
 
-    if task.progress_type == "manual":
-        return {
-            "task_id": task.id,
-            "progress_type": "manual",
-            "planned_quantity": None,
-            "actual_quantity": None,
-            "progress": progress,
-            "quantity_variance": None,
-        }
-
-    # -----------------------------------------
-    # Quantity
-    # -----------------------------------------
-
-    if task.progress_type == "quantity":
-
-        quantity = (
-            db.query(TaskQuantity)
-            .filter(
-                TaskQuantity.task_id == task.id
-            )
-            .order_by(
-                TaskQuantity.id.desc()
-            )
-            .first()
-        )
-
-        if quantity is None:
-            return {
-                "task_id": task.id,
-                "progress_type": "quantity",
-                "planned_quantity": None,
-                "actual_quantity": None,
-                "progress": 0,
-                "quantity_variance": None,
-            }
-
-        planned = float(
-            quantity.planned_quantity
-        )
-
-        actual = float(
-            quantity.actual_quantity
-        )
-
-        return {
-            "task_id": task.id,
-            "progress_type": "quantity",
-            "planned_quantity": planned,
-            "actual_quantity": actual,
-            "progress": progress,
-            "quantity_variance": round(
-                actual - planned,
-                2,
-            ),
-        }
-
-    # -----------------------------------------
-    # Weighted
-    # -----------------------------------------
-
-    if task.progress_type == "weighted":
-
-        return {
-            "task_id": task.id,
-            "progress_type": "weighted",
-            "planned_quantity": None,
-            "actual_quantity": None,
-            "progress": progress,
-            "quantity_variance": None,
-        }
-
-    raise HTTPException(
-        status_code=400,
-        detail=(
-            "Unsupported progress_type. "
-            "Allowed values are: "
-            "manual, quantity, weighted"
-        ),
-    )
 
 # =========================================
 # Task Execution Reports API
@@ -400,6 +331,7 @@ def create_task_execution_report(
             detail="Task not found",
         )
 
+    require_leaf(db, task_id)
     if report_data.task_id != task_id:
         raise HTTPException(
             status_code=400,
@@ -499,6 +431,7 @@ def update_task_execution_report(
             detail="Execution report not found",
         )
 
+    require_leaf(db, report.task_id)
     reason = report_data.reason.strip()
 
     if not reason:
@@ -691,6 +624,7 @@ def get_task_execution_summary(
         "planned_quantity": round(planned_quantity, 3),
         "unit": quantity.unit if quantity is not None else None,
         "quantity_progress": round(progress, 2),
+        "historical_only": has_children(db, task_id),
         "report_count": len(reports),
         "reports": reports,
     }

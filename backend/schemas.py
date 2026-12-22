@@ -123,7 +123,12 @@ class TaskResponse(BaseModel):
     actual_start: date | None = None
     actual_finish: date | None = None
 
-    progress: int
+    progress: float | None
+    cell_type: str = "leaf"
+    stored_progress_type: str | None = None
+    stored_progress: float | None = None
+    progress_status: str = "valid"
+    child_weight_total: float | None = None
     weight: float
 
     notes: str | None = None
@@ -243,9 +248,11 @@ class TaskProgressResponse(BaseModel):
     planned_quantity: float | None = None
     actual_quantity: float | None = None
 
-    progress: float
+    progress: float | None
 
     quantity_variance: float | None = None
+    cell_type: str = "leaf"
+    progress_status: str = "valid"
 
 
 # =========================================
@@ -256,9 +263,9 @@ class WeightedProgressChildResponse(BaseModel):
     task_id: int
     task_name: str
 
-    progress: float
+    progress: float | None
     weight: float
-    contribution: float
+    contribution: float | None
 
 
 class WeightedProgressResponse(BaseModel):
@@ -266,8 +273,9 @@ class WeightedProgressResponse(BaseModel):
     task_name: str
     progress_type: str
 
-    progress: float
+    progress: float | None
     total_weight: float
+    progress_status: str = "valid"
 
     children: list[WeightedProgressChildResponse]
 
@@ -280,17 +288,18 @@ class ProjectProgressChildResponse(BaseModel):
     task_id: int
     task_name: str
 
-    progress: float
+    progress: float | None
     weight: float
-    contribution: float
+    contribution: float | None
 
 
 class ProjectProgressResponse(BaseModel):
     project_id: int
     project_name: str
 
-    progress: float
+    progress: float | None
     total_weight: float
+    progress_status: str = "valid"
 
     children: list[ProjectProgressChildResponse]
 
@@ -357,6 +366,11 @@ class WBSTaskResponse(BaseModel):
     duration: int | None = None
     planned_start: date | None = None
     planned_finish: date | None = None
+    # Keep stored relative values separate from read-only calendar projections.
+    planned_start_day: int | None = None
+    planned_finish_day: int | None = None
+    planned_start_day_from_date: int | None = None
+    planned_finish_day_from_date: int | None = None
 
     actual_start: date | None = None
     actual_finish: date | None = None
@@ -366,7 +380,12 @@ class WBSTaskResponse(BaseModel):
     priority: str
     progress_type: str
 
-    progress: float
+    progress: float | None
+    cell_type: str = "leaf"
+    stored_progress_type: str | None = None
+    stored_progress: float | None = None
+    progress_status: str = "valid"
+    child_weight_total: float | None = None
     weight: float
 
     include_in_progress: bool
@@ -377,6 +396,7 @@ class WBSTaskResponse(BaseModel):
 class ProjectWBSResponse(BaseModel):
     project_id: int
     project_name: str
+    schedule_reference_date: date | None = None
 
     tasks: list[WBSTaskResponse]
 

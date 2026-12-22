@@ -5,6 +5,7 @@ import "./ProjectDetails.css";
 import { getTranslation, clampProgress } from "./project-details/utils";
 import WBSSection from "./project-details/WBSSection";
 import ProjectSummaryTabs from "./project-details/ProjectSummaryTabs";
+import ScheduleSection from "./project-details/ScheduleSection";
 
 
 // =========================================
@@ -619,10 +620,7 @@ const handleChildCreated = async () => {
   // =======================================
 
   const overallProgress =
-    clampProgress(
-      projectProgress?.progress ??
-        0
-    );
+    clampProgress(projectProgress?.progress);
 
 
   const totalWeight =
@@ -779,10 +777,21 @@ const handleChildCreated = async () => {
           activeTab={activeTab}
           project={project}
           overallProgress={overallProgress}
+          progressStatus={projectProgress?.progress_status}
           totalWeight={totalWeight}
           topLevelTaskCount={topLevelTaskCount}
           t={t}
         />
+
+        {activeTab === "schedule" && (
+          <ScheduleSection
+            t={t}
+            tasks={wbsTasks}
+            referenceDate={wbs?.schedule_reference_date ?? null}
+            expandedTasks={expandedTasks}
+            toggleTask={toggleTask}
+          />
+        )}
 
         {activeTab === "wbs" && (
           <WBSSection

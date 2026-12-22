@@ -8,19 +8,26 @@ from schemas import (
     TaskUpdate,
     TaskProgressHistoryResponse,
     WeightedProgressResponse,
-    WeightedProgressChildResponse,
     WeightValidationResponse,
 )
 from task_service import (
     resolve_planned_finish,
-    calculate_task_progress,
     calculate_task_readiness,
     refresh_task_execution_state,
     refresh_successor_execution_states,
 )
 
 
+from cell_service import (
+    CellProgress, has_children, has_independent_execution, require_safe_parent,
+    require_safe_detach, validate_progress_input,
+)
+
 router = APIRouter()
+
+
+def serialize_task(task: Task, cells: CellProgress):
+    return TaskResponse.model_validate(task).model_copy(update=cells.fields(task))
 
 
 # =========================================
@@ -38,11 +45,8 @@ router = APIRouter()
 def get_tasks(
     db: Session = Depends(get_db),
 ):
-    return (
-        db.query(Task)
-        .order_by(Task.id)
-        .all()
-    )
+    cells = CellProgress(db)
+    return [serialize_task(task, cells) for task in cells.tasks]
 
 
 # =========================================
@@ -101,6 +105,10 @@ def create_task(
     # Create task
     # -----------------------------------------
 
+    if task.parent_task_id is not None:
+        require_safe_parent(db, parent_task)
+    validate_progress_input(task.progress_type, task.progress if task.progress else None)
+
     new_task = Task(
         project_id=task.project_id,
         parent_task_id=task.parent_task_id,
@@ -138,7 +146,7 @@ def create_task(
     db.commit()
     db.refresh(new_task)
 
-    return new_task
+    return serialize_task(new_task, CellProgress(db, new_task.project_id))
 
 
 # =========================================
@@ -183,12 +191,6 @@ def update_task(
     )
 
     old_parent_task_id = existing_task.parent_task_id
-    old_weight = float(existing_task.weight)
-
-    old_include_in_progress = (
-        existing_task.include_in_progress
-    )
-
     # -----------------------------------------
     # Validate Parent Task
     # -----------------------------------------
@@ -260,98 +262,35 @@ def update_task(
     else:
         new_parent_task_id = existing_task.parent_task_id
 
-    new_weight = (
-        float(task.weight)
-        if task.weight is not None
-        else old_weight
-    )
-
-    new_include_in_progress = (
-        task.include_in_progress
-        if task.include_in_progress is not None
-        else old_include_in_progress
-    )
-
-    # -----------------------------------------
-    # Detect relevant changes
-    # -----------------------------------------
-
-    hierarchy_changed = (
-        new_parent_task_id != old_parent_task_id
-    )
-
-    weight_changed = (
-        new_weight != old_weight
-    )
-
-    include_changed = (
-        new_include_in_progress
-        != old_include_in_progress
-    )
-
-    # -----------------------------------------
-    # Validate active sibling weights
-    # -----------------------------------------
-
-    if (
-        hierarchy_changed
-        or weight_changed
-        or include_changed
-    ):
-
+    if new_parent_task_id != old_parent_task_id:
         if new_parent_task_id is not None:
+            require_safe_parent(db, parent_task)
+        if old_parent_task_id is not None:
+            old_parent = db.get(Task, old_parent_task_id)
+            if old_parent is not None:
+                require_safe_detach(db, old_parent, task_id)
 
-            sibling_tasks = (
-                db.query(Task)
-                .filter(
-                    Task.parent_task_id
-                    == new_parent_task_id,
-
-                    Task.id != task_id,
-
-                    Task.include_in_progress.is_(True),
-                )
-                .all()
+    # Rollups are structural. Unbalanced intermediate sibling weights
+    # are allowed during preparation, but no authoritative percentage
+    # is returned until the included weights total exactly 100.
+    composite = has_children(db, task_id)
+    if composite:
+        if task.progress_type not in (None, "weighted") or task.progress is not None:
+            raise HTTPException(
+                status_code=409,
+                detail="Composite cell progress is calculated from children and cannot be entered directly.",
             )
-
-            sibling_weight = sum(
-                float(sibling.weight)
-                for sibling in sibling_tasks
+    else:
+        method = task.progress_type if task.progress_type is not None else existing_task.progress_type
+        validate_progress_input(method, task.progress)
+        if (
+            method == "weighted" and existing_task.progress_type != "weighted"
+            and has_independent_execution(db, existing_task)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Cannot convert a leaf with execution data to an empty weighted placeholder.",
             )
-
-            proposed_total_weight = sibling_weight
-
-            if new_include_in_progress:
-                proposed_total_weight += new_weight
-
-            parent_task = (
-                db.query(Task)
-                .filter(
-                    Task.id == new_parent_task_id
-                )
-                .first()
-            )
-
-            if (
-                parent_task is not None
-                and parent_task.progress_type
-                == "weighted"
-            ):
-
-                if round(
-                    proposed_total_weight,
-                    3,
-                ) != 100:
-
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            "Active child task weights "
-                            "must total 100. "
-                            f"Current proposed total: "
-                            f"{proposed_total_weight}"
-                        ),
-                    )
 
     # -----------------------------------------
     # Update fields
@@ -379,10 +318,9 @@ def update_task(
     if task.priority is not None:
         existing_task.priority = task.priority
 
-    if task.progress_type is not None:
-        existing_task.progress_type = (
-            task.progress_type
-        )
+    # Do not overwrite the stored legacy method of a composite.
+    if not composite and task.progress_type is not None:
+        existing_task.progress_type = task.progress_type
 
     if task.include_in_progress is not None:
         existing_task.include_in_progress = (
@@ -486,7 +424,7 @@ def update_task(
 
     db.refresh(existing_task)
 
-    return existing_task
+    return serialize_task(existing_task, CellProgress(db, existing_task.project_id))
 
 
 # =========================================
@@ -551,94 +489,17 @@ def get_weighted_task_progress(
             detail="Task not found",
         )
 
-    children = (
-        db.query(Task)
-        .filter(
-            Task.parent_task_id == task_id,
-            Task.include_in_progress.is_(True),
-        )
-        .order_by(Task.id)
-        .all()
-    )
-
-    if not children:
-        return {
-            "task_id": task.id,
-            "task_name": task.name,
-            "progress_type": task.progress_type,
-            "progress": 0,
-            "total_weight": 0,
-            "children": [],
-        }
-
-    total_weight = sum(
-        float(child.weight)
-        for child in children
-    )
-
-    if round(total_weight, 3) != 100:
-
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Child task weights must total 100. "
-                f"Task {task.id} total weight: "
-                f"{total_weight}"
-            ),
-        )
-
-    weighted_progress = 0
-    children_result = []
-
-    for child in children:
-
-        child_progress = calculate_task_progress(
-            child,
-            db,
-        )
-
-        child_weight = float(child.weight)
-
-        contribution = (
-            child_progress
-            * child_weight
-            / 100
-        )
-
-        weighted_progress += contribution
-
-        children_result.append(
-            WeightedProgressChildResponse(
-                task_id=child.id,
-                task_name=child.name,
-                progress=round(
-                    child_progress,
-                    2,
-                ),
-                weight=round(
-                    child_weight,
-                    2,
-                ),
-                contribution=round(
-                    contribution,
-                    2,
-                ),
-            )
-        )
-
+    cells = CellProgress(db, task.project_id)
+    children = cells.children[task.id]
+    result = cells.rollup(children)
     return {
         "task_id": task.id,
         "task_name": task.name,
-        "progress_type": task.progress_type,
-        "progress": round(
-            weighted_progress,
-            2,
-        ),
-        "total_weight": round(
-            total_weight,
-            2,
-        ),
-        "children": children_result,
+        "progress_type": cells.method(task),
+        "progress": result.progress,
+        "progress_status": result.status if children else "awaiting_children",
+        "total_weight": result.total_weight,
+        "children": cells.breakdown(children, result),
     }
 
 

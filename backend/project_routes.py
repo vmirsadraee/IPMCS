@@ -16,13 +16,14 @@ from models import (
 from schemas import (
     ProjectCreate,
     ProjectResponse,
-    ProjectProgressChildResponse,
     ProjectProgressResponse,
     WBSTaskResponse,
     ProjectWBSResponse,
     ProjectSetupCreate,
 )
-from task_service import resolve_planned_finish, calculate_task_progress
+from task_service import resolve_planned_finish
+from cell_service import CellProgress, validate_progress_input
+from calendar_service import project_day_from_planned_date
 
 
 router = APIRouter()
@@ -285,6 +286,7 @@ def create_project_setup(
                 ),
             )
 
+        validate_progress_input(operation.progress_type, operation.progress if operation.progress else None)
         operation_codes.add(operation_code)
 
     # -----------------------------------------
@@ -722,92 +724,26 @@ def get_project_progress(
             detail="Project not found",
         )
 
-    tasks = (
-        db.query(Task)
-        .filter(
-            Task.project_id == project_id,
-            Task.parent_task_id.is_(None),
-            Task.include_in_progress.is_(True),
-        )
-        .order_by(Task.id)
-        .all()
-    )
-
+    cells = CellProgress(db, project.id)
+    tasks = cells.children[None]
     if not tasks:
         return {
             "project_id": project.id,
             "project_name": project.name,
             "progress": 0,
+            "progress_status": "valid",
             "total_weight": 0,
             "children": [],
         }
 
-    total_weight = sum(
-        float(task.weight)
-        for task in tasks
-    )
-
-    if round(total_weight, 3) != 100:
-
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "Top-level task weights must total 100. "
-                f"Current total: {total_weight}"
-            ),
-        )
-
-    project_progress = 0
-    children_result = []
-
-    for task in tasks:
-
-        task_progress = calculate_task_progress(
-            task,
-            db,
-        )
-
-        task_weight = float(task.weight)
-
-        contribution = (
-            task_progress
-            * task_weight
-            / 100
-        )
-
-        project_progress += contribution
-
-        children_result.append(
-            ProjectProgressChildResponse(
-                task_id=task.id,
-                task_name=task.name,
-                progress=round(
-                    task_progress,
-                    2,
-                ),
-                weight=round(
-                    task_weight,
-                    2,
-                ),
-                contribution=round(
-                    contribution,
-                    2,
-                ),
-            )
-        )
-
+    result = cells.rollup(tasks)
     return {
         "project_id": project.id,
         "project_name": project.name,
-        "progress": round(
-            project_progress,
-            2,
-        ),
-        "total_weight": round(
-            total_weight,
-            2,
-        ),
-        "children": children_result,
+        "progress": result.progress,
+        "progress_status": result.status,
+        "total_weight": result.total_weight,
+        "children": cells.breakdown(tasks, result),
     }
 
 
@@ -835,22 +771,10 @@ def get_project_wbs(
             detail="Project not found",
         )
 
+    cells = CellProgress(db, project.id)
+
     def build_task_tree(task: Task):
-
-        children = (
-            db.query(Task)
-            .filter(
-                Task.project_id == project_id,
-                Task.parent_task_id == task.id,
-            )
-            .order_by(Task.id)
-            .all()
-        )
-
-        task_progress = calculate_task_progress(
-            task,
-            db,
-        )
+        children = cells.children[task.id]
 
         return WBSTaskResponse(
             id=task.id,
@@ -861,13 +785,20 @@ def get_project_wbs(
             duration=task.duration,
             planned_start=task.planned_start,
             planned_finish=task.planned_finish,
+            planned_start_day=task.planned_start_day,
+            planned_finish_day=task.planned_finish_day,
+            planned_start_day_from_date=project_day_from_planned_date(
+                project.start_date, task.planned_start,
+            ),
+            planned_finish_day_from_date=project_day_from_planned_date(
+                project.start_date, task.planned_finish,
+            ),
             actual_start=task.actual_start,
             actual_finish=task.actual_finish,
             status=task.status,
             execution_state=task.execution_state,
             priority=task.priority,
-            progress_type=task.progress_type,
-            progress=round(task_progress, 2),
+            **cells.fields(task),
             weight=round(float(task.weight), 3),
             include_in_progress=task.include_in_progress,
             children=[
@@ -876,19 +807,12 @@ def get_project_wbs(
             ],
         )
 
-    root_tasks = (
-        db.query(Task)
-        .filter(
-            Task.project_id == project_id,
-            Task.parent_task_id.is_(None),
-        )
-        .order_by(Task.id)
-        .all()
-    )
+    root_tasks = cells.children[None]
 
     return ProjectWBSResponse(
         project_id=project.id,
         project_name=project.name,
+        schedule_reference_date=project.start_date,
         tasks=[
             build_task_tree(task)
             for task in root_tasks

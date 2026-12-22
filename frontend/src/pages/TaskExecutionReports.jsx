@@ -49,7 +49,7 @@ async function readResponse(response) {
   throw new Error(message);
 }
 
-export default function TaskExecutionReports({ taskId, t }) {
+export default function TaskExecutionReports({ taskId, t, readOnly = false, onReportsChanged }) {
   const [reports, setReports] = useState([]);
   const [summary, setSummary] = useState(null);
   const [selectedDate, setSelectedDate] = useState(localDateString());
@@ -195,6 +195,7 @@ export default function TaskExecutionReports({ taskId, t }) {
 
       resetForm();
       await loadData();
+      await onReportsChanged?.();
     } catch (saveError) {
       console.error(saveError);
       setError(saveError.message || tr(t, "saveFailed", "Unable to save the report."));
@@ -231,6 +232,7 @@ export default function TaskExecutionReports({ taskId, t }) {
   };
 
   const unit = summary?.unit;
+  const historicalOnly = readOnly || summary?.historical_only;
 
   return (
     <section className="execution-reports-panel">
@@ -244,6 +246,10 @@ export default function TaskExecutionReports({ taskId, t }) {
           </h5>
         </div>
       </div>
+
+      {historicalOnly && (
+        <p className="cell-progress-message">{tr(t, "cellHistoricalOnly", "Historical quantities and reports are read-only and excluded from composite progress.")}</p>
+      )}
 
       {error && (
         <div className="execution-report-alert error" role="alert">
@@ -332,7 +338,7 @@ export default function TaskExecutionReports({ taskId, t }) {
             </div>
           </div>
 
-          <form className="execution-report-form" onSubmit={submitReport}>
+          {!historicalOnly && <form className="execution-report-form" onSubmit={submitReport}>
             <h6>
               {editingReportId !== null
                 ? tr(t, "correctExecutionReport", "Correct Execution Report")
@@ -432,7 +438,7 @@ export default function TaskExecutionReports({ taskId, t }) {
                     : tr(t, "saveReport", "Save Report")}
               </button>
             </div>
-          </form>
+          </form>}
 
           <div className="execution-report-list">
             <h6>{tr(t, "reportHistory", "Daily Reports")}</h6>
@@ -467,7 +473,7 @@ export default function TaskExecutionReports({ taskId, t }) {
                               type="button"
                               className="secondary-button"
                               onClick={() => startEditing(report)}
-                              disabled={saving}
+                              disabled={saving || historicalOnly}
                             >
                               {tr(t, "correct", "Correct")}
                             </button>

@@ -42,6 +42,120 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
+### Cellular progress and structural safety --- 2026-12-22
+
+The WBS is now an enforced cellular progress model. A task with children
+is a composite cell; the remaining tasks are leaf cells. The effective
+method of every composite is weighted progress, regardless of the
+legacy method stored on its row. Manual or quantity progress belongs
+to leaf cells. An empty legacy weighted task awaits children.
+
+- Each group of included siblings has local weights totaling 100%.
+  Each composite calculates its own weighted result; its own weight
+  determines its contribution to the next level. The project is the
+  top aggregation level. Excluded children do not contribute and
+  zero-weight children do not block calculation.
+- Incomplete or excessive effective weights return unavailable progress
+  (`null` in the API, a dash and explanation in the UI), rather than 0%,
+  an invented normalized result, or a failed WBS request. Unavailable
+  positive-weight children propagate that state to their ancestors.
+  Draft weights can be edited until they total 100%.
+- Composite cells reject independent progress, quantity and execution
+  report writes. Previously stored manual progress, quantities and
+  execution history are not deleted or counted again. Historical quantity
+  data remains readable; reports for a legacy quantity parent are shown
+  read-only in Task Details.
+- Adding the first child to a leaf with recorded execution is rejected
+  pending an explicit data reconciliation workflow. Moving the last
+  child away from a legacy composite with its own execution is also
+  rejected, so old execution cannot unexpectedly reappear in rollups.
+- WBS, individual task details, progress APIs and project progress use
+  the same backend snapshot and effective calculation. One grouped
+  quantity read and one task read per project replace per-child reads.
+- The API now permits null calculated progress and contributions.
+  It exposes effective cell/method and calculation status, and preserves
+  stored values separately. The frontend understands the new response.
+  Existing API clients that assume every progress value is numeric
+  need to handle null. No database or Alembic migration is required.
+- Existing calendar, readiness and task status rules are unchanged.
+  Summary planned/actual dates, working duration, dependency network,
+  baseline and CPM calculations are not rolled up in this milestone.
+
+Verification in the isolated Schedule baseline:
+
+| Check | Result |
+|---|---|
+| Python syntax | Passed |
+| Permanent API regression suite | All ten test groups passed |
+| Multi-level foundation/shell/building rollup | Exact weighted results, null draft states and recovery passed |
+| Structural safety and legacy records | Direct composite writes rejected; prior records preserved; safe moves passed |
+| WBS scaling check | 1,011 activity rows, correct result, no more than four SELECT queries |
+| Frontend production build | Passed |
+| Frontend lint | Six pre-existing warnings, zero errors |
+| Chromium smoke test | Draft weights, child creation, leaf progress edit, composite field lock, quantity reporting refresh, Schedule refresh, legacy read-only reports, blocked transition and Persian mobile display |
+
+All API and browser tests used temporary databases. Browser tests are
+targeted ad-hoc checks, not a permanent UI regression suite. The scaling
+check measures query counts, not a full large-project performance
+benchmark. Local application, real-data review and remote commit of
+this milestone have not been confirmed.
+
+### Read-only Schedule table --- 2026-12-22
+
+Implemented a dedicated `ScheduleSection.jsx` inside the Project Details
+control center. The table shows WBS code and name, working duration,
+relative planned start and finish days, planned and actual calendar
+dates, and authoritative WBS progress (including zero values).
+Expansion state is shared with the WBS tab. The table uses the existing
+WBS response and refresh flow; no additional API request or write is
+needed to open Schedule. Its activity column and header remain visible
+during internal scrolling. The active project tab is visibly marked.
+
+The WBS response adds five nullable properties only:
+`schedule_reference_date` at project level, and the stored
+`planned_start_day` / `planned_finish_day` plus separate read-only
+`planned_start_day_from_date` / `planned_finish_day_from_date` values
+at task level. No database changes, migrations, new endpoints or
+changes to task write APIs are needed.
+
+Scheduling rules for this display:
+
+- Use the existing simple calendar (Saturday–Thursday working;
+  Friday non-working), identical to the planned-finish calculation.
+- Day 0 is the first working day on or after the project reference.
+  Missing references, dates earlier than the reference, and
+  non-working dates have no calculated offset.
+- A stored day always remains visible. A calculated day is marked with
+  an asterisk when no stored day exists. Disagreement or an invalid
+  offset from an existing date is explicitly shown.
+- Previously stored dates, duration, relative offsets, and progress
+  remain unchanged when the table is observed. Do not silently align
+  a Friday start, replace relative-day data, or invent missing dates.
+- Summary rows show their own stored dates and duration, not a new
+  min/max aggregation. Progress still uses the existing WBS rules.
+- This is not yet a relative scheduling editor, network calculation,
+  Gantt chart or baseline. Custom calendars, holidays and Jalali dates
+  remain outside the scope.
+
+Verified in an isolated copy of main at da5c4c2:
+
+| Check | Result |
+|---|---|
+| Python syntax | Passed |
+| Permanent API regression suite | All seven tests passed |
+| OpenAPI compatibility | Identical routes; only five nullable WBS properties added |
+| Project data preservation | Raw database snapshots unchanged by Schedule observation |
+| Frontend production build | Passed |
+| Frontend lint | Six pre-existing warnings, zero errors |
+| Chromium smoke test | Table values, conflict/invalid/zero handling, shared expansion, WBS edit refresh, no extra WBS requests, no unexpected writes or JS errors |
+| Responsive browser checks | Desktop English and mobile English/Persian; table scrolls internally and sticky activity column remains visible |
+| Visual review | Desktop and mobile Persian screenshots inspected |
+
+API and browser testing used fresh temporary SQLite databases. The
+browser script is an ad-hoc smoke test, not a committed automated UI
+test. Large-project performance and other browsers have not been
+benchmarked. The proposed patch awaits local application and review.
+
 ### Project calendar reference --- 2026-12-22
 
 Project start_date is optional and now available in the project API,
@@ -80,9 +194,11 @@ Validation in an isolated copy of the confirmed base 4c24baa:
 | Frontend lint | Six existing warnings, no errors or new warnings |
 | Browser smoke test | Edit/reopen/clear, wizard review and explicit create, Overview, Persian label and task date preservation passed |
 
-Both API and browser tests used temporary SQLite databases. The patch
-is prepared for local review and application; not yet committed or
-pushed. These are targeted tests, not exhaustive regression coverage.
+Both API and browser tests used temporary SQLite databases. The user
+subsequently confirmed six passing tests, a successful production
+build, six existing lint warnings, and successful local functional
+testing. The milestone was committed and pushed as da5c4c2.
+These are targeted tests, not exhaustive regression coverage.
 
 ### Modularization validation --- 2026-12-21
 
@@ -132,9 +248,13 @@ calculation, duration changes, and manual planned finish.
 ## 3. Current Git Working Tree
 
 The last confirmed committed and pushed checkpoint on main is
-`4c24baa` (Refactor backend routes and project details into cohesive
-modules). The new project calendar-reference patch is based on that
-checkpoint; verify local Git status before applying or staging.
+`da5c4c2` (Add project calendar reference and relative working day
+calculations). The read-only Schedule patch is based on that
+checkpoint. The cellular milestone is prepared on top of Schedule.
+Two alternative patches are available: cumulative from da5c4c2
+(including Schedule) or incremental after the exact Schedule patch.
+Use only one, verify local Git status and apply --check before applying.
+Neither later milestone is confirmed pushed.
 
 ### Git safety rules
 
@@ -171,8 +291,8 @@ Removing duration or planned start enables manual entry.
 The backend calculates planned finish after Save.
 Live calculation before Save is not implemented.
 
-The Schedule tab remains incomplete and is not a full
-schedule-management or CPM interface.
+The Schedule tab now provides a read-only hierarchical schedule table.
+It is not a full schedule-management or CPM interface.
 
 The page is now a coordinator for shared project data, navigation,
 selection, expansion state and refresh callbacks. Related UI is grouped
@@ -180,11 +300,13 @@ in `frontend/src/pages/project-details/`:
 
 - `WBSSection.jsx`: WBS section, recursive task rows and child-task form.
 - `TaskDetails.jsx`: task details, edit/save behavior and execution constraints.
-- `ProjectSummaryTabs.jsx`: Overview and existing placeholder tabs.
-- `utils.js`: the two shared translation/progress helpers.
+- `ProjectSummaryTabs.jsx`: Overview and remaining placeholder tabs.
+- `ScheduleSection.jsx`: read-only schedule table and display rules.
+- `utils.js`: shared translation and progress-display helpers.
 
-The existing `ProjectDetails.css` and `TaskExecutionReports.jsx` are
-unchanged. No one-file-per-field or one-file-per-placeholder split is
+`ProjectDetails.css` contains the new table and active-tab styles.
+`TaskExecutionReports.jsx` now supports historical read-only reports and
+refreshes shared project data on a successful report save. No one-file-per-field split is
 needed. The largest module remains roughly 1,000 physical lines, with
 about 800 nonblank lines, to keep closely related WBS behavior together.
 
@@ -193,11 +315,13 @@ about 800 nonblank lines, to keep closely related WBS behavior together.
 - `main.py`: app initialization, CORS, table initialization, root/health
   endpoints, and APIRouter registration.
 - `project_routes.py`: projects, setup, dashboard, project progress and WBS.
-- `task_routes.py`: task listing, creation, editing, progress history and weight validation.
+- `task_routes.py`: task listing, creation, editing, progress history and structural validation.
 - `readiness_routes.py`: task dependencies, readiness and execution constraints.
 - `execution_routes.py`: quantities, quantity history and execution reporting.
-- `task_service.py`: shared calculations for progress, readiness,
-  dependency cycles and planned finish.
+- `task_service.py`: shared task helpers, readiness, dependency cycles
+  and planned finish.
+- `cell_service.py`: structural safety, effective progress calculation and
+  cached per-project cellular progress snapshot.
 - `database.py`: existing engine and session factory, plus the shared
   `get_db` dependency; `main.get_db` remains available for test overrides.
 
@@ -278,12 +402,12 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Apply and locally verify the calendar-reference patch, then review and
-commit the tested changes. The next proposed objective is a read-only
-Schedule table, showing WBS context, working duration, planned/actual
-dates and relative-day information without silently changing existing
-data. Agree on the relative scheduling rules before making these
-fields editable or automatically recalculating activity dates.
+Apply the appropriate cellular patch (including Schedule if needed),
+verify locally, then review, commit and push. The next proposed objective is
+to agree on authoritative relative scheduling inputs, task and
+summary semantics, dependency/lag calculations and validation before
+implementing an editable schedule and scheduling network. Do not
+silently convert existing absolute dates into stored relative days.
 
 Future objectives should be selected one at a time. Public holidays,
 special calendars, CPM, Gantt and schedule baselines remain deferred
@@ -313,7 +437,7 @@ rather than merely compressing the desktop UI.
 
 ## 8. Progress and Data-Integrity Principles
 
-The intended execution model is hierarchical:
+The implemented cellular progress model is hierarchical:
 
 -   Leaf tasks are the execution cells where actual progress is
     recorded.
@@ -327,9 +451,10 @@ The intended execution model is hierarchical:
 -   Quantity, weight, baseline, actual progress, and execution reports
     must have explicit meanings.
 -   Corrections must preserve the required audit history.
--   Validation must prevent inconsistent weights, duplicate reports,
-    invalid quantities, and unintended overwriting of historical
-    information.
+-   Draft sibling weights may be incomplete while constructing the WBS.
+    Their effective total must equal 100% before progress is authoritative.
+-   Validation prevents duplicate reports, invalid quantities and unsafe
+    structural transitions or overwriting of historical information.
 
 Before changing calculation behavior, inspect the current models,
 schemas, endpoints, calculation functions, and tests. Document any gap

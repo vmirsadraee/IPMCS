@@ -133,7 +133,15 @@ class APIRegressionTests(unittest.TestCase):
             if row["id"] == pid
         )
         self.assertEqual(persisted["start_date"], "2026-12-18")
-        self.assertEqual(self.request("GET", url + "/wbs"), before)
+        expected = {
+            **before, "schedule_reference_date": "2026-12-18",
+            "tasks": [{
+                **before["tasks"][0],
+                "planned_start_day_from_date": None,
+                "planned_finish_day_from_date": 1,
+            }],
+        }
+        self.assertEqual(self.request("GET", url + "/wbs"), expected)
         with self.SessionLocal() as db:
             self.assertEqual(db.get(self.Project, pid).start_date, date(2026, 12, 18))
             row = db.get(self.Task, task["id"])
@@ -142,7 +150,9 @@ class APIRegressionTests(unittest.TestCase):
             self.assertEqual(row.planned_finish, "2026-12-20")
         project = self.request("PUT", url, {**payload, "start_date": None})
         self.assertIsNone(project["start_date"])
-        self.assertEqual(self.request("GET", url + "/wbs"), before)
+        expected["schedule_reference_date"] = None
+        expected["tasks"][0]["planned_finish_day_from_date"] = None
+        self.assertEqual(self.request("GET", url + "/wbs"), expected)
         for code, start in [("SETUP-ANCHOR", "2026-12-19"), ("SETUP-NO-ANCHOR", None)]:
             project = self.request("POST", "/api/projects/setup", {
                 "project": {"code": code, "name": code, "start_date": start},
@@ -189,6 +199,252 @@ class APIRegressionTests(unittest.TestCase):
             date_from_working_day_offset(start, 0, ())
         with self.assertRaises(OverflowError):
             date_from_working_day_offset(date.max, 1)
+
+    def test_schedule_projection(self):
+        # The WBS endpoint is the only schedule data source. Its existing
+        # hierarchy and date values must remain intact.
+        pid = self.request("POST", "/api/projects", {
+            "code": "SCHED", "name": "Schedule", "start_date": "2026-12-17",
+        })["id"]
+        url = f"/api/projects/{pid}/wbs"
+        self.assertEqual(self.request("GET", url)["tasks"], [])
+        parent = self.task(pid, "P", progress_type="weighted")
+        child = self.task(
+            pid, "C", parent_task_id=parent["id"], weight=100, progress=25,
+            planned_start="2026-12-17", duration=3,
+            actual_start="2026-12-17", actual_finish="2026-12-20",
+        )
+        friday = self.task(pid, "FRI", planned_start="2026-12-18", duration=1)
+        early = self.task(pid, "EARLY", planned_start="2026-12-16", planned_finish="2026-12-18")
+        stored = self.task(pid, "STORED", duration=2)
+        other_pid = self.project("OTHER-SCHED")["id"]
+        other = self.task(other_pid, "OTHER", planned_start="2026-12-17", duration=1)
+        with self.SessionLocal() as db:
+            row = db.get(self.Task, child["id"])
+            row.planned_start_day = 1  # Deliberate disagreement with calendar day 0.
+            row.planned_finish_day = 2
+            row = db.get(self.Task, stored["id"])
+            row.planned_start_day = 0
+            row.planned_finish_day = 1
+            db.commit()
+
+        def snapshot():
+            with self.SessionLocal() as db:
+                return [
+                    tuple(getattr(task, column.name) for column in self.Task.__table__.columns)
+                    for task in db.query(self.Task).order_by(self.Task.id).all()
+                ]
+
+        before = snapshot()
+        tree = self.request("GET", url)
+        self.assertEqual(tree["schedule_reference_date"], "2026-12-17")
+        roots = tree["tasks"]
+        self.assertEqual([task["id"] for task in roots], [
+            parent["id"], friday["id"], early["id"], stored["id"],
+        ])
+        self.assertEqual(roots[0]["progress"], 25)
+        self.assertIsNone(roots[0]["duration"])
+        self.assertIsNone(roots[0]["planned_start"])  # No fabricated summary dates.
+        self.assertEqual(len(roots[0]["children"]), 1)
+        leaf = roots[0]["children"][0]
+        self.assertEqual(leaf["id"], child["id"])
+        self.assertEqual(leaf["duration"], 3)
+        self.assertEqual(leaf["planned_start"], "2026-12-17")
+        self.assertEqual(leaf["planned_finish"], "2026-12-20")
+        self.assertEqual(leaf["actual_start"], "2026-12-17")
+        self.assertEqual(leaf["actual_finish"], "2026-12-20")
+        self.assertEqual(
+            (leaf["planned_start_day"], leaf["planned_start_day_from_date"],
+             leaf["planned_finish_day"], leaf["planned_finish_day_from_date"]),
+            (1, 0, 2, 2),
+        )
+        self.assertIsNone(roots[1]["planned_start_day"])
+        self.assertIsNone(roots[1]["planned_start_day_from_date"])
+        self.assertEqual(roots[1]["planned_finish_day_from_date"], 1)
+        self.assertIsNone(roots[2]["planned_start_day_from_date"])
+        self.assertIsNone(roots[2]["planned_finish_day_from_date"])
+        self.assertEqual(roots[3]["planned_start_day"], 0)
+        self.assertEqual(roots[3]["planned_finish_day"], 1)
+        self.assertIsNone(roots[3]["planned_start"])
+        self.assertIsNone(roots[3]["planned_start_day_from_date"])
+        missing = self.request("GET", f"/api/projects/{other_pid}/wbs")
+        self.assertIsNone(missing["schedule_reference_date"])
+        self.assertEqual(missing["tasks"][0]["id"], other["id"])
+        self.assertIsNone(missing["tasks"][0]["planned_start_day_from_date"])
+        self.assertEqual(self.request("GET", url), tree)
+        self.assertEqual(snapshot(), before)  # No DB write on observation.
+        self.request("GET", "/api/projects/999999999/wbs", status=404)
+
+    def test_multilevel_cell_progress_and_draft_weights(self):
+        pid = self.project("CELLS")["id"]
+        root = self.task(pid, "HOUSE", weight=100)
+        shell = self.task(pid, "SHELL", parent_task_id=root["id"], weight=60)
+        fin = self.task(pid, "FIN", parent_task_id=root["id"], weight=40, progress=20)
+        foundation = self.task(pid, "FOUNDATION", parent_task_id=shell["id"], weight=30)
+        skeleton = self.task(pid, "SKELETON", parent_task_id=shell["id"], weight=70, progress=50)
+        first = self.task(pid, "COMPACT", parent_task_id=foundation["id"], weight=10, progress=100)
+        root_url = f"/api/projects/{pid}"
+        tree = self.request("GET", root_url + "/wbs")["tasks"][0]
+        self.assertIsNone(tree["progress"])
+        self.assertEqual(tree["progress_status"], "child_unavailable")
+        draft = tree["children"][0]["children"][0]
+        self.assertEqual(draft["child_weight_total"], 10)
+        self.assertEqual(draft["progress_status"], "weights_incomplete")
+        self.assertIsNone(draft["progress"])
+        self.assertIsNone(self.request("GET", root_url + "/progress")["progress"])
+        for code, weight, progress in [
+            ("LEAN", 10, 100), ("REBAR", 35, 60), ("FORM", 15, 40), ("POUR", 30, 0)
+        ]:
+            self.task(pid, code, parent_task_id=foundation["id"], weight=weight, progress=progress)
+        for task, expected in [(foundation, 47), (shell, 49.1), (root, 37.46)]:
+            url = f"/api/tasks/{task['id']}"
+            value = self.request("GET", url + "/progress")
+            self.assertEqual(value["progress"], expected)
+            self.assertEqual(value["cell_type"], "composite")
+            self.assertEqual(value["progress_type"], "weighted")
+            weighted = self.request("GET", url + "/weighted-progress")
+            self.assertEqual(weighted["progress"], expected)
+            self.assertEqual(weighted["progress_status"], "valid")
+            self.assertEqual(self.request("GET", url + "/validate-weights")["is_valid"], True)
+        self.assertEqual(self.request("GET", root_url + "/progress")["progress"], 37.46)
+        rows = {task["id"]: task for task in self.request("GET", "/api/tasks")}
+        self.assertEqual(rows[foundation["id"]]["stored_progress_type"], "manual")
+        self.assertEqual(rows[foundation["id"]]["progress"], 47)
+        self.assertEqual(rows[first["id"]]["cell_type"], "leaf")
+        # A summary can still be renamed and edited without replacing its method.
+        url = f"/api/tasks/{foundation['id']}"
+        changed = self.request("PUT", url, {"name": "Foundation renamed", "progress_type": "weighted"})
+        self.assertEqual(changed["stored_progress_type"], "manual")
+        self.assertEqual(changed["progress"], 47)
+        for bad in [{"progress": 90}, {"progress_type": "manual"}, {"progress_type": "quantity"}]:
+            self.request("PUT", url, bad, 409)
+        self.assertEqual(self.request("GET", url + "/progress-history"), [])
+        self.request("PUT", f"/api/tasks/{first['id']}", {"weight": 20})
+        self.assertIsNone(self.request("GET", url + "/progress")["progress"])
+        self.assertEqual(self.request("GET", url + "/validate-weights")["total_weight"], 110)
+        self.request("PUT", f"/api/tasks/{first['id']}", {"weight": 10})
+        self.assertEqual(self.request("GET", url + "/progress")["progress"], 47)
+        # Excluded descendants and zero-weight cells do not contribute.
+        placeholder = self.task(
+            pid, "EMPTY-WEIGHTED", parent_task_id=foundation["id"],
+            progress_type="weighted", weight=0,
+        )
+        self.assertEqual(placeholder["progress_status"], "awaiting_children")
+        self.assertEqual(self.request("GET", url + "/progress")["progress"], 47)
+        self.request("PUT", f"/api/tasks/{first['id']}", {"include_in_progress": False})
+        self.assertIsNone(self.request("GET", url + "/progress")["progress"])
+        self.request("PUT", f"/api/tasks/{first['id']}", {"include_in_progress": True})
+        self.assertEqual(self.request("GET", url + "/progress")["progress"], 47)
+        # Root weights may be drafted; the page remains loadable.
+        self.request("PUT", f"/api/tasks/{root['id']}", {"weight": 80})
+        self.assertEqual(self.request("GET", root_url + "/progress")["progress_status"], "weights_incomplete")
+        self.request("GET", root_url + "/wbs")
+
+    def test_cell_transitions_and_legacy_execution_preservation(self):
+        pid = self.project("TRANSITIONS")["id"]
+        executed = self.task(pid, "EXECUTED", progress=35, weight=25)
+        quantity_cell = self.task(pid, "QUANTITY-CELL", progress_type="quantity", weight=25)
+        qid = self.request("POST", "/api/task-quantities", {
+            "task_id": quantity_cell["id"], "unit": "m3",
+            "original_quantity": 100, "planned_quantity": 100, "actual_quantity": 20,
+        })["id"]
+        report = self.request("POST", f"/api/tasks/{quantity_cell['id']}/execution-reports", {
+            "task_id": quantity_cell["id"], "report_date": "2026-12-17", "period_quantity": 10,
+        }, 201)
+        fresh = self.task(pid, "FRESH", weight=25)
+        other = self.task(pid, "OTHER", weight=25)
+        child = self.task(pid, "CHILD", parent_task_id=fresh["id"], weight=100)
+        for parent in (executed, quantity_cell):
+            self.request("POST", "/api/tasks", {
+                "project_id": pid, "parent_task_id": parent["id"], "code": "BLOCKED", "name": "Blocked",
+            }, 409)
+            self.request("PUT", f"/api/tasks/{child['id']}", {"parent_task_id": parent["id"]}, 409)
+        self.request("PUT", f"/api/tasks/{executed['id']}", {"progress_type": "weighted"}, 409)
+        self.request("PUT", f"/api/tasks/{quantity_cell['id']}", {"progress": 95}, 409)
+        # Moving the only child from an untouched cell is safe.
+        self.request("PUT", f"/api/tasks/{child['id']}", {"parent_task_id": other["id"]})
+        rows = {task["id"]: task for task in self.request("GET", "/api/tasks")}
+        self.assertEqual(rows[fresh["id"]]["cell_type"], "leaf")
+        self.assertEqual(rows[other["id"]]["cell_type"], "composite")
+
+        # Simulate previously allowed legacy parent data without erasing any of it.
+        with self.SessionLocal() as db:
+            row = db.get(self.Task, child["id"])
+            row.parent_task_id = quantity_cell["id"]
+            row.progress = 40
+            db.commit()
+        qurl = f"/api/tasks/{quantity_cell['id']}"
+        progress = self.request("GET", qurl + "/progress")
+        self.assertEqual(progress["progress"], 40)
+        self.assertEqual(progress["progress_type"], "weighted")
+        self.assertIsNone(progress["planned_quantity"])
+        self.assertEqual(self.request("GET", qurl + "/execution-summary?as_of_date=2026-12-17")["quantity_progress"], 30)
+        self.assertTrue(self.request("GET", qurl + "/execution-summary")["historical_only"])
+        self.assertEqual(self.request("GET", qurl + "/execution-reports")[0]["id"], report["id"])
+        self.request("POST", "/api/task-quantities", {
+            "task_id": quantity_cell["id"], "unit": "m3", "original_quantity": 100,
+            "planned_quantity": 100, "actual_quantity": 0,
+        }, 409)
+        self.request("PUT", f"/api/task-quantities/{qid}", {"actual_quantity": 99}, 409)
+        self.request("POST", qurl + "/execution-reports", {
+            "task_id": quantity_cell["id"], "report_date": "2026-12-18", "period_quantity": 5,
+        }, 409)
+        self.request("PUT", f"/api/execution-reports/{report['id']}", {
+            "period_quantity": 99, "reason": "Blocked correction",
+        }, 409)
+        self.request("PUT", f"/api/tasks/{child['id']}", {"parent_task_id": fresh["id"]}, 409)
+        rows = {task["id"]: task for task in self.request("GET", "/api/tasks")}
+        self.assertEqual(rows[quantity_cell["id"]]["stored_progress_type"], "quantity")
+        self.assertEqual(rows[quantity_cell["id"]]["progress"], 40)
+        quantities = self.request("GET", "/api/task-quantities")
+        self.assertEqual(next(row for row in quantities if row["id"] == qid)["actual_quantity"], 30)
+        self.assertEqual(self.request("GET", qurl + "/execution-reports")[0]["period_quantity"], 10)
+        # A legacy manual composite no longer counts its stored manual progress.
+        with self.SessionLocal() as db:
+            db.get(self.Task, child["id"]).parent_task_id = executed["id"]
+            db.commit()
+        legacy = self.request("GET", f"/api/tasks/{executed['id']}/progress")
+        self.assertEqual(legacy["progress"], 40)
+        rows = {task["id"]: task for task in self.request("GET", "/api/tasks")}
+        self.assertEqual(rows[executed["id"]]["stored_progress"], 35)
+        self.request("PUT", f"/api/tasks/{child['id']}", {"parent_task_id": None}, 409)
+
+    def test_cell_snapshot_query_scaling(self):
+        from sqlalchemy import event
+        pid = self.project("CELL-SCALE")["id"]
+        with self.SessionLocal() as db:
+            parent = self.Task(project_id=pid, code="P", name="Root", weight=100)
+            db.add(parent)
+            db.flush()
+            for group in range(10):
+                group_task = self.Task(
+                    project_id=pid, parent_task_id=parent.id, code=f"G{group}",
+                    name=f"Group {group}", weight=10,
+                )
+                db.add(group_task)
+                db.flush()
+                db.add_all([
+                    self.Task(
+                        project_id=pid, parent_task_id=group_task.id,
+                        code=f"{group}-{i}", name=f"Cell {i}", weight=1, progress=50,
+                    )
+                    for i in range(100)
+                ])
+            db.commit()
+            engine = db.get_bind()
+        selects = []
+        def count_select(conn, cursor, statement, params, context, executemany):
+            if statement.lstrip().upper().startswith("SELECT"):
+                selects.append(statement)
+        event.listen(engine, "before_cursor_execute", count_select)
+        try:
+            tree = self.request("GET", f"/api/projects/{pid}/wbs")["tasks"][0]
+        finally:
+            event.remove(engine, "before_cursor_execute", count_select)
+        self.assertEqual(tree["progress"], 50)
+        self.assertEqual(len(tree["children"]), 10)
+        self.assertEqual(sum(len(row["children"]) for row in tree["children"]), 1000)
+        self.assertLessEqual(len(selects), 4, f"Unexpected per-cell DB queries: {len(selects)}")
 
     def test_projects_wbs_and_progress(self):
         self.assertEqual(self.request("GET", "/api/health")["status"], "healthy")
