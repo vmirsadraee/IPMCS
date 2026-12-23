@@ -1,6 +1,6 @@
 import "./GanttSchedule.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { clampProgress, fetchNetworkSchedule, progressIssue, scheduleIssue, visibleRows } from "./utils";
+import { clampProgress, fetchNetworkSchedule, progressIssue, scheduleIssue, visibleRows, readScheduleResponse, SCHEDULE_API } from "./utils";
 import {
   createGanttModel, formatGanttDay, plotWidth, timelineTicks, intervalPosition,
   firstFridayOffset, visibleGanttLinks, GANTT_ROW_HEIGHT,
@@ -10,7 +10,7 @@ function GanttBar({ row, interval, domain, width, axis, lane, t, onSelect }) {
   const pos = intervalPosition(interval, domain, width);
   if (!pos) return null;
   const marker = interval.kind !== "span";
-  const label = lane === "actual" ? t("ganttActual") : t("ganttPlanBar");
+  const label = t(lane === "actual" ? "ganttActual" : lane === "baseline" ? "ganttBaselineOverlay" : "ganttPlanBar");
   const range = marker
     ? `${t(interval.kind === "start" ? "ganttStartOnly" : "ganttFinishOnly")}: ${formatGanttDay(interval.start, axis)}`
     : `${formatGanttDay(interval.start, axis)} – ${formatGanttDay(interval.end, axis)}`;
@@ -41,6 +41,10 @@ function GanttDetails({ row, model, source, t }) {
     [t("scheduleActualFinish"), task.actual_finish ?? "—"],
     [t("ganttPhysicalProgress"), progress == null ? "—" : `${progress}%`],
     ...(projection ? [[t("networkFloat"), projection.total_float ?? "—"]] : []),
+    ...(row.baselineInterval?.kind === "span" ? [
+      [t("baselineStart"), formatGanttDay(row.baselineInterval.start, "calendar")],
+      [t("baselineFinish"), formatGanttDay(row.baselineInterval.end, "calendar")],
+    ] : []),
   ];
   if (source === "recorded" && (task.planned_start_day != null || task.planned_finish_day != null)) {
     items.push([t("scheduleStartDay"), task.planned_start_day ?? "—"], [t("scheduleFinishDay"), task.planned_finish_day ?? "—"]);
@@ -50,6 +54,7 @@ function GanttDetails({ row, model, source, t }) {
       <dl>{items.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd><bdi>{value}</bdi></dd></div>)}</dl>
       {source === "recorded" && scheduleIssue(t, task, "planned") && <small>{scheduleIssue(t, task, "planned")}</small>}
       {scheduleIssue(t, task, "actual") && <small>{scheduleIssue(t, task, "actual")}</small>}
+      {row.baselineScopeChanged && <small>{t("baselineStatus_scope_changed")}</small>}
       {progress == null && <small>{progressIssue(t, task.progress_status, task.child_weight_total) || t("cellProgressUnavailable")}</small>}
     </div>
   );
@@ -66,6 +71,11 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
   const [network, setNetwork] = useState(null);
   const [error, setError] = useState("");
   const [viewport, setViewport] = useState(800);
+  const [baselineVersions, setBaselineVersions] = useState([]);
+  const [baselineVersion, setBaselineVersion] = useState("");
+  const [baseline, setBaseline] = useState(null);
+  const [baselineError, setBaselineError] = useState("");
+  const baselineUrl = `${SCHEDULE_API}/projects/${projectId}/schedule-baselines`;
   const scrollRef = useRef(null);
   const arrowId = `gantt-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
@@ -80,9 +90,26 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
     return () => controller.abort();
   }, [source, projectId, refresh]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(baselineUrl, {signal: controller.signal}).then(readScheduleResponse).then(rows => {
+      if (!controller.signal.aborted) setBaselineVersions(rows);
+    }).catch(err => { if (!controller.signal.aborted) setBaselineError(err.message); });
+    return () => controller.abort();
+  }, [baselineUrl]);
+
+  useEffect(() => {
+    if (!baselineVersion) return;
+    const controller = new AbortController();
+    fetch(`${baselineUrl}/${baselineVersion}`, {signal: controller.signal}).then(readScheduleResponse).then(row => {
+      if (!controller.signal.aborted) {setBaseline(row); setBaselineError("");}
+    }).catch(err => {if (!controller.signal.aborted) setBaselineError(err.message);});
+    return () => controller.abort();
+  }, [baselineUrl, baselineVersion]);
+
   const model = useMemo(() => createGanttModel(tasks, {
-    source, axisPreference, network, showActual,
-  }), [tasks, source, axisPreference, network, showActual]);
+    source, axisPreference, network, showActual, baseline,
+  }), [tasks, source, axisPreference, network, showActual, baseline]);
   const visible = useMemo(() => visibleRows(tasks, expandedTasks), [tasks, expandedTasks]);
   const visibleChart = visible.length > 0 && (source === "recorded" || network?.status === "ready");
   useEffect(() => {
@@ -159,11 +186,25 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
           </div>
           <label><input type="checkbox" checked={displayActual} disabled={axis !== "calendar"} onChange={event => setShowActual(event.target.checked)} />{t("ganttShowActual")}</label>
           {source === "network" && <label><input type="checkbox" checked={showLinks} onChange={event => setShowLinks(event.target.checked)} />{t("ganttShowLinks")}</label>}
+          {baselineVersions.length > 0 && <label className="gantt-baseline-select">{t("ganttBaselineOverlay")}
+            <select value={baselineVersion} onChange={event => {
+              setBaselineVersion(event.target.value); setBaseline(null); setBaselineError("");
+            }}>
+              <option value="">{t("ganttNoBaseline")}</option>
+              {baselineVersions.map(row => <option key={row.version} value={row.version}>V{row.version} · {row.title}</option>)}
+            </select>
+          </label>}
         </div>
+        {baselineError && <p className="network-issues" role="alert">{baselineError}</p>}
+        {baselineVersion && !baseline && !baselineError && <p role="status">{t("networkLoading")}</p>}
+        {baseline && axis !== "calendar" && <p className="schedule-note">{t("ganttBaselineCalendarOnly")}</p>}
+        {baseline && axis === "calendar" && (model.baselineOmitted > 0 || model.baselineNew > 0) &&
+          <p className="cell-progress-message">{t("ganttBaselineOmitted")}: {model.baselineOmitted} · {t("baselineNewTasks")}: {model.baselineNew}</p>}
         <div className="gantt-legend">
           <span><i className="gantt-key-plan" />{t(source === "network" ? "ganttEarlyPlan" : "ganttRecordedPlan")}</span>
           <span><i className="gantt-key-summary" />{t("scheduleSummary")}</span>
           {source === "network" && <span><i className="gantt-key-critical" />{t("networkCritical")}</span>}
+          {baseline && axis === "calendar" && <span><i className="gantt-key-baseline" />{t("ganttBaselineOverlay")} V{baseline.version}</span>}
           {displayActual && <span><i className="gantt-key-actual" />{t("ganttActual")}</span>}
           {friday && <span><i className="gantt-key-friday" />{t("ganttFriday")}</span>}
           <span><i className="gantt-key-marker" />{t("ganttSingleBoundary")}</span>
@@ -223,6 +264,7 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
                     </div>
                     <div className={`gantt-track${friday ? " gantt-track--friday" : ""}`} role="cell">
                       {noBar && <small className="gantt-unavailable">{row.planned.kind === "invalid" ? t("ganttInvalidRange") : t("ganttNoRange")}</small>}
+                      {row.baselineInterval?.kind === "span" && <GanttBar {...{row, interval: row.baselineInterval, domain: model.domain, width, axis, lane: "baseline", t, onSelect: select}} />}
                       <GanttBar {...{row, interval: row.planned, domain: model.domain, width, axis, lane: "planned", t, onSelect: select}} />
                       {displayActual && <GanttBar {...{row, interval: row.actual, domain: model.domain, width, axis, lane: "actual", t, onSelect: select}} />}
                     </div>

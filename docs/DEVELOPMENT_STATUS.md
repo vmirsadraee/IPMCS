@@ -1,6 +1,6 @@
 # IPMCS --- Development Status & Handoff
 
-**Last updated:** 2026-12-22\
+**Last updated:** 2026-12-23\
 **Project root:** `/mnt/c/react/ipmcs`\
 **Git branch:** `main`\
 **Remote status:** `main` tracks `origin/main`
@@ -41,6 +41,74 @@ functionally verified.
 - Manual planned finish remains available when either input
   is missing.
 - Backend remains the authoritative calculation source.
+
+### Cellular physical-progress curves and Gantt baseline overlay --- 2026-12-23
+
+This milestone builds on pushed baseline commit `d487466`. It adds a
+read-only project-level comparison and explicit, append-only recording
+of actual observations for each selected baseline version.
+
+- The planned curves use **uniform progress per working day** within
+  each execution leaf's inclusive date interval. The frozen baseline
+  hierarchy determines effective project weights: relative weights
+  multiply across levels; excluded and zero-weight branches contribute
+  nothing. Participating sibling totals must equal 100% within the
+  existing weight tolerance. An incomplete weight structure blocks
+  the curves rather than inventing missing progress.
+- Both planned curves retain the same frozen weights and baseline
+  working weekdays. One uses the frozen baseline dates, the other uses
+  current **recorded** plan dates, not a new CPM calculation. Fridays
+  contribute no planned increment. Chart points are end-of-day values;
+  long date ranges are sampled with an exact data-date calculation.
+  This is a linear per-leaf loading assumption, not a contractual
+  time-phased physical progress profile.
+- Live actual progress uses the current manual leaf progress or the
+  current cumulative actual/planned quantity ratio (capped at 100%).
+  Quantity targets are live, not frozen; missing/invalid quantities
+  or a changed progress method block the actual comparison. Changing
+  current weights or inclusion does not change the frozen weights.
+  A changed WBS ID/parent structure blocks current-plan and actual
+  comparisons while retaining the frozen plan and observations.
+  The live review includes effective leaf weights, physical progress,
+  quantity values if applicable, and contributions in percentage points.
+- The data date is the current UTC calendar date. There is deliberately
+  no fabricated historical actual curve or automatic backfilling.
+  The hollow ring is live and may coincide with a saved observation. The user reviews
+  values and explicitly records them with a note. Each observation
+  freezes the leaf inputs, weighted total, selected baseline digest,
+  and UTC timestamp. A digest bound to the latest observation prevents
+  stale or duplicate capture; genuine same-day corrections append new
+  records. The chart uses the latest observation for each day, and the
+  full history is retained. The API provides individual snapshot detail.
+  This is not a formal authenticated approval or tamper-proof archive.
+- An optional baseline version overlays a separate frozen bar on the
+  Gantt calendar axis for matching scopes (recorded or CPM mode). Changed
+  or unavailable rows are omitted and counted. On the relative working-
+  day axis the overlay is hidden, avoiding false alignment of different
+  project reference dates. The overlay never writes dates into tasks.
+- Migration `8d0b43620e17` adds only
+  `project_baseline_progress_observations`. Stop the application and
+  back up SQLite before upgrade. Existing project/task/baseline records
+  remain unchanged; downgrade refuses to discard existing observations.
+  No new runtime dependencies.
+
+| Check | Result |
+|---|---|
+| Backend API regression | 22 groups passed; three new groups cover numerical cross-checks, bounded sampling, history, stale/duplicate requests, frozen weights, missing quantities, scope and isolation |
+| Scale | 1,011-cell curve comparison at most five SELECT queries |
+| Migration | Populated DB preserved project/task/baseline records; fresh create_all plus upgrade passed; nonempty downgrade blocked |
+| Frontend model tests | 8 groups passed |
+| Frontend production build | Passed |
+| Frontend lint | Six pre-existing warnings, zero errors |
+| Chromium smoke test | Review and record actual, correction history, recorded/CPM Gantt overlay, relative-axis hiding, changed-scope protection, Persian mobile chart |
+
+The backend/API tests use temporary SQLite databases. Targeted browser
+and migration tests were run independently. User-local backup, migration,
+functional review, commit and push of this new milestone remain pending.
+
+Current scope: explicit project-level curves only; no historical
+backdating, automatic capture, custom time-phased loading, execution-
+driven forecast, frozen quantity targets, or resource/cost leveling.
 
 ### Versioned cellular schedule baselines --- 2026-12-22
 
@@ -111,7 +179,7 @@ Schedule mode, Baselines, supports deliberate local acceptance.
 All backend, migration and browser checks ran against temporary SQLite
 databases. Browser/migration checks are targeted ad-hoc scripts;
 permanent API coverage is in `backend/tests/test_api_regression.py`.
-User-local migration, UI verification, commit and push remain pending.
+The user subsequently reported successful local migration, regression (19 backend groups and seven frontend groups) and production build. Baseline commit `d487466` was verified on GitHub.
 
 Current scope: no active-version pointer, restore-to-current-plan action,
 baseline overlay on Gantt, time-phased physical progress baseline,
@@ -527,12 +595,11 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-GitHub commit `682195f` (Implement interactive cellular Gantt chart)
-was confirmed pushed by the user; all ten changed-file blobs were
-verified against the working baseline. The new versioned schedule
-baseline patch is based on this exact committed source. Check local
-HEAD, apply --check, back up the database, and migrate before running
-the new version. This milestone is not yet committed or pushed.
+GitHub commit `d487466` (Implement versioned cellular schedule baselines
+and variance analysis) is the confirmed pushed checkpoint. The new
+progress-curve and Gantt-overlay patch is based on this committed source.
+Check local HEAD, apply --check, back up SQLite, and migrate before
+running the new version. This milestone is not yet committed or pushed.
 
 ### Git safety rules
 
@@ -572,7 +639,8 @@ Live calculation before Save is not implemented.
 The Schedule tab includes a read-only recorded hierarchical plan,
 a separate CPM network projection with explicit relationship controls,
 an interactive read-only Gantt over either data source, and versioned
-local schedule acceptance/comparison.
+local schedule acceptance/comparison, and baseline-weighted physical progress
+curves with explicit actual observations.
 Composite dates and duration are derived in the backend. Legacy summary
 schedules are preserved separately; network results do not overwrite
 recorded dates. It is not a complete baseline/forecast management interface.
@@ -589,6 +657,7 @@ in `frontend/src/pages/project-details/`:
 - `GanttSchedule.jsx` and `GanttSchedule.css`: cohesive interactive chart and its scoped styling.
 - `ganttModel.js`: pure temporal projection, interval geometry and link layout, tested by `frontend/tests/gantt-model.test.js`.
 - `BaselineSchedule.jsx` and `BaselineSchedule.css`: version history, review/acceptance, and hierarchical variance table.
+- `ProgressCurve.jsx` and `ProgressCurve.css`: planned/actual curve, cell contribution review and observation capture/history.
 - `utils.js`: shared translation, progress and schedule-display helpers.
 
 `ProjectDetails.css` contains the new table and active-tab styles.
@@ -612,7 +681,8 @@ about 800 nonblank lines, to keep closely related WBS behavior together.
 - `network_service.py`: project network load, cellular precedence gates,
   expanded cycle validation and read-only CPM forward/backward pass.
 - `baseline_service.py`: pure candidate construction, frozen cellular scope and variance comparison.
-- `baseline_routes.py`: consistent review/read, serialized acceptance, version history and integrity checks.
+- `baseline_routes.py`: consistent review/read, serialized acceptance, version history, physical-progress observation capture and integrity checks.
+- `progress_curve_service.py`: frozen hierarchical weights, working-day progress functions, and actual observation inputs.
 - `database.py`: existing engine and session factory, plus the shared
   `get_db` dependency; `main.get_db` remains available for test overrides.
 
@@ -693,14 +763,14 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Apply and locally verify the baseline patch, with a SQLite backup and
-Alembic upgrade, then review, commit and push. The next objective can
-be baseline-versus-current Gantt overlays and a time-phased planned
-physical-progress model. Agree on progress distribution assumptions
-and data-date/history semantics before calculating a planned progress
-curve. Later, introduce execution-driven forecast logic. Never silently
-replace or approve current dates or conflate physical progress with
-elapsed time.
+Apply and locally verify the progress-curve patch, with a SQLite backup
+and Alembic upgrade, then review, commit and push. A potential next
+objective is execution-driven schedule forecasting from a defined
+data date and actual/remaining-duration semantics. Alternatively,
+develop explicit time-phased physical-progress loading profiles and
+frozen quantity targets. Agree on the next focused milestone before
+changing implementation. Never silently replace the accepted baseline,
+overwrite current dates or conflate physical progress with elapsed time.
 
 Future objectives should be selected one at a time. Public holidays,
 custom calendars, negative lag, zero-duration milestones and resource

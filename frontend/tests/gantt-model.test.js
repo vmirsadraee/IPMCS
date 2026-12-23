@@ -128,3 +128,25 @@ test("Model builds large WBS without enumerating the calendar days", () => {
   assert.equal(model.domain.span, 3652059);
   assert.ok(timelineTicks(model.domain, 800).ticks.length <= 8);
 });
+
+test("Baseline overlay extends calendar domain only for matched cells and never changes current dates", () => {
+  const snapshot = {activities:[
+    {task_id:2, planned_start:"2026-12-10", planned_finish:"2026-12-12"},
+    {task_id:3, planned_start:"2027-01-01", planned_finish:"2027-01-04"},
+    {task_id:99, planned_start:"2026-01-01", planned_finish:"2026-01-05"},
+  ]};
+  const baseline = {snapshot, comparison:{rows:[
+    {task_id:2,status:"matched"},{task_id:3,status:"scope_changed"},{task_id:99,status:"missing"},
+  ]}};
+  const model = createGanttModel(tasks,{source:"recorded",showActual:true,baseline});
+  assert.equal(model.domain.start, day("2026-12-10"));
+  assert.equal(model.rows.get(2).baselineInterval.kind, "span");
+  assert.equal(model.rows.get(2).planned.start, day("2026-12-17"));
+  assert.equal(model.rows.get(3).baselineInterval.kind, "none");
+  assert.equal(model.rows.get(3).baselineScopeChanged, true);
+  assert.equal(model.baselineOmitted, 2);
+  assert.equal(model.baselinePlotted, 1);
+  const relative = createGanttModel(tasks,{source:"network",axisPreference:"working",network,showActual:true,baseline});
+  assert.equal(relative.rows.get(2).baselineInterval.kind,"none");
+  assert.equal(relative.domain.start,0);
+});

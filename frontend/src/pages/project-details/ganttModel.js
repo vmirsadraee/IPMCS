@@ -35,11 +35,16 @@ export function ganttInterval(start, end, status = "complete") {
   return { kind: "none" };
 }
 
-export function createGanttModel(tasks, { source, axisPreference, network, showActual }) {
+export function createGanttModel(tasks, { source, axisPreference, network, showActual, baseline }) {
   const projection = new Map((network?.status === "ready" ? network.activities : []).map(row => [row.task_id, row]));
   const calendarAvailable = projection.size > 0 && [...projection.values()].every(row =>
     calendarDay(row.early_start_date) != null && calendarDay(row.early_finish_date) != null);
   const axis = source === "network" && (!calendarAvailable || axisPreference === "working") ? "working" : "calendar";
+  const overlay = axis === "calendar" && baseline?.snapshot ? baseline : null;
+  const baselineRows = new Map((overlay?.snapshot.activities ?? []).map(row => [row.task_id, row]));
+  const matched = new Set((overlay?.comparison.rows ?? []).filter(row => row.status === "matched").map(row => row.task_id));
+  let baselinePlotted = 0;
+  let baselineNew = 0;
   const rows = new Map();
   let first = Infinity;
   let last = -Infinity;
@@ -76,11 +81,19 @@ export function createGanttModel(tasks, { source, axisPreference, network, showA
     if (actual.kind === "invalid") actualInvalid++;
     include(planned);
     if (axis === "calendar" && showActual) include(actual);
-    rows.set(task.id, { task, forecast, planned, actual, critical, containsCritical });
+    const frozen = baselineRows.get(task.id);
+    const baselineInterval = frozen && matched.has(task.id)
+      ? ganttInterval(calendarDay(frozen.planned_start), calendarDay(frozen.planned_finish))
+      : {kind: "none"};
+    if (baselineInterval.kind === "span") { include(baselineInterval); baselinePlotted++; }
+    if (overlay && !frozen) baselineNew++;
+    rows.set(task.id, { task, forecast, planned, actual, critical, containsCritical,
+      baselineInterval, baselineScopeChanged: Boolean(frozen && !matched.has(task.id)) });
   }
 
   return {
     axis, calendarAvailable, rows, plannedMissing, actualInvalid, relativeOnly,
+    baselineOmitted: baselineRows.size - baselinePlotted, baselineNew, baselinePlotted,
     domain: Number.isFinite(first) ? { start: first, end: last, span: last - first + 1 } : null,
   };
 }

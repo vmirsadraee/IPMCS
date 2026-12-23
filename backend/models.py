@@ -781,3 +781,22 @@ class ProjectScheduleBaseline(Base):
         CheckConstraint("activity_count >= 1", name="ck_project_schedule_baseline_count"),
         CheckConstraint("planned_finish >= planned_start", name="ck_project_schedule_baseline_dates"),
     )
+
+
+# Append-only actual physical-progress observations using a frozen baseline.
+class ProjectBaselineProgressObservation(Base):
+    __tablename__ = "project_baseline_progress_observations"
+
+    id = Column(Integer, primary_key=True)
+    baseline_id = Column(Integer, ForeignKey("project_schedule_baselines.id", ondelete="RESTRICT"), nullable=False)
+    observed_at = Column(DateTime, nullable=False)
+    observed_on = Column(Date, nullable=False)
+    actual_progress = Column(Float, nullable=False)
+    note = Column(Text, nullable=False)
+    digest = Column(String(64), nullable=False)
+    snapshot = Column(JSON, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("baseline_id", "digest", name="uq_baseline_progress_observation_digest"),
+        CheckConstraint("actual_progress >= 0 AND actual_progress <= 100", name="ck_baseline_observation_progress"),
+    )

@@ -10,7 +10,9 @@ from sqlalchemy.orm import Session, defer
 
 from baseline_service import build_candidate, compare_snapshot, digest_of
 from database import get_db
-from models import Project, ProjectScheduleBaseline
+from models import Project, ProjectScheduleBaseline, ProjectBaselineProgressObservation
+from cell_service import CellProgress
+from progress_curve_service import curve_response, progress_inputs
 from network_service import load_network
 
 router = APIRouter(prefix="/api/projects/{project_id}/schedule-baselines")
@@ -139,3 +141,91 @@ def get_baseline(project_id: int, version: int, db: Session = Depends(get_db)):
         "reference_changed": project.start_date is None or project.start_date.isoformat() != row.snapshot["reference_date"],
         "comparison": compare_snapshot(row.snapshot, tasks),
     }
+
+
+# =========================================
+# Time-phased planned and captured actual physical progress
+# =========================================
+
+class ProgressObservationAccept(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    expected_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    note: str = Field(min_length=1, max_length=2000)
+
+
+def require_baseline(db, project_id, version):
+    require_project(db, project_id)
+    row = db.query(ProjectScheduleBaseline).filter_by(project_id=project_id, version=version).first()
+    if row is None:
+        raise HTTPException(404, "Schedule baseline not found")
+    if row.digest != digest_of(row.snapshot):
+        raise HTTPException(409, "Baseline integrity check failed.")
+    return row
+
+
+@router.get("/{version}/progress-curve")
+def get_progress_curve(project_id: int, version: int, db: Session = Depends(get_db)):
+    begin(db)
+    baseline = require_baseline(db, project_id, version)
+    cells = CellProgress(db, project_id)
+    observations = db.query(ProjectBaselineProgressObservation).options(
+        defer(ProjectBaselineProgressObservation.snapshot),
+    ).filter_by(baseline_id=baseline.id).order_by(
+        ProjectBaselineProgressObservation.observed_at, ProjectBaselineProgressObservation.id,
+    ).all()
+    return curve_response(baseline, cells, datetime.now(timezone.utc).date(), observations)
+
+
+@router.post("/{version}/progress-observations", status_code=201)
+def record_progress_observation(project_id: int, version: int, payload: ProgressObservationAccept,
+                                db: Session = Depends(get_db)):
+    try:
+        begin(db, write=True)
+        baseline = require_baseline(db, project_id, version)
+        now = datetime.now(timezone.utc)
+        cells = CellProgress(db, project_id)
+        actual = progress_inputs(baseline, cells, now.date())[4]
+        previous = db.query(ProjectBaselineProgressObservation).filter_by(
+            baseline_id=baseline.id,
+        ).order_by(ProjectBaselineProgressObservation.observed_at.desc(),
+                   ProjectBaselineProgressObservation.id.desc()).first()
+        if actual is not None:
+            actual["previous_observation_id"] = previous.id if previous else None
+        if actual is None or digest_of(actual) != payload.expected_digest:
+            raise HTTPException(409, "Progress, scope or observation date changed. Refresh and review again.")
+        # Allow a same-day correction/reversal, but reject unchanged consecutive
+        # observations. The prior ID makes a concurrently reviewed request stale.
+        if previous and {k: v for k, v in previous.snapshot.items() if k != "previous_observation_id"} == {
+            k: v for k, v in actual.items() if k != "previous_observation_id"
+        }:
+            raise HTTPException(409, "Unchanged progress already recorded today.")
+        row = ProjectBaselineProgressObservation(
+            baseline_id=baseline.id, observed_at=now.replace(tzinfo=None), observed_on=now.date(),
+            actual_progress=actual["actual_progress"], note=payload.note,
+            digest=payload.expected_digest, snapshot=actual,
+        )
+        db.add(row)
+        db.flush()
+        result = {"id": row.id, "progress": row.actual_progress, "observed_at": now.isoformat()}
+        db.commit()
+        return result
+    except HTTPException:
+        db.rollback()
+        raise
+    except (IntegrityError, OperationalError) as exc:
+        db.rollback()
+        raise HTTPException(409, "Observation already recorded or could not be saved. Refresh and review again.") from exc
+
+
+@router.get("/{version}/progress-observations/{observation_id}")
+def get_progress_observation(project_id: int, version: int, observation_id: int, db: Session = Depends(get_db)):
+    begin(db)
+    baseline = require_baseline(db, project_id, version)
+    row = db.query(ProjectBaselineProgressObservation).filter_by(
+        baseline_id=baseline.id, id=observation_id,
+    ).first()
+    if row is None:
+        raise HTTPException(404, "Progress observation not found")
+    if row.digest != digest_of(row.snapshot) or row.snapshot["actual_progress"] != row.actual_progress:
+        raise HTTPException(409, "Observation integrity check failed.")
+    return {"id": row.id, "observed_at": row.observed_at.isoformat() + "Z", "note": row.note, "snapshot": row.snapshot}

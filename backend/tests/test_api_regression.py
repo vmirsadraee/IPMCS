@@ -653,6 +653,15 @@ class APIRegressionTests(unittest.TestCase):
             event.remove(engine, "before_cursor_execute", count_select)
         self.assertEqual(len(detail["comparison"]["rows"]), 1011)
         self.assertLessEqual(len(selects), 4)
+        selects.clear()
+        event.listen(engine, "before_cursor_execute", count_select)
+        try:
+            curve = self.request("GET", url + "/1/progress-curve")
+        finally:
+            event.remove(engine, "before_cursor_execute", count_select)
+        self.assertIsNotNone(curve["baseline_today"])
+        self.assertEqual(curve["actual_today"], 50)
+        self.assertLessEqual(len(selects), 5, f"Unexpected per-cell curve queries: {len(selects)}")
 
     def test_network_precedence_and_float(self):
         pid = self.request("POST", "/api/projects", {
@@ -1142,6 +1151,161 @@ class APIRegressionTests(unittest.TestCase):
             row.snapshot = {**row.snapshot, "project_name": "Corrupted"}
             db.commit()
         self.request("GET", url + "/1", status=409)
+
+
+    def test_progress_curve_uniform_working_days_and_sampling(self):
+        from datetime import date, timedelta
+        from random import Random
+        from calendar_service import DEFAULT_WORKING_WEEKDAYS, count_working_days
+        from progress_curve_service import LinearCurve, effective_weights, sampled_dates
+
+        rows = [
+            {"task_id": 1, "parent_task_id": None, "weight": 60, "include_in_progress": True, "composite": True},
+            {"task_id": 2, "parent_task_id": None, "weight": 40, "include_in_progress": True, "composite": False},
+            {"task_id": 3, "parent_task_id": 1, "weight": 25, "include_in_progress": True, "composite": False},
+            {"task_id": 4, "parent_task_id": 1, "weight": 75, "include_in_progress": True, "composite": False},
+            {"task_id": 5, "parent_task_id": None, "weight": 99, "include_in_progress": False, "composite": True},
+        ]
+        weights, issues = effective_weights({"activities": rows})
+        self.assertEqual(weights, {2: 40, 3: 15, 4: 45})
+        self.assertEqual(issues, [])
+        rows[3]["weight"] = 65
+        self.assertEqual(effective_weights({"activities": rows})[1][0]["task_id"], 1)
+
+        # Verify the event-sweep against direct inclusive working-day counting.
+        start = date(2026, 12, 17)
+        rng = Random(82)
+        for _ in range(60):
+            intervals = []
+            for n in range(5):
+                s = start + timedelta(days=rng.randrange(12))
+                f = s + timedelta(days=rng.randrange(1, 15))
+                intervals.append((s, f, 20))
+            curve = LinearCurve(intervals, DEFAULT_WORKING_WEEKDAYS)
+            for i in range(-2, 35):
+                day = start + timedelta(days=i)
+                expected = sum(weight * count_working_days(s, min(f, day)) / count_working_days(s, f)
+                               for s, f, weight in intervals if day >= s)
+                self.assertAlmostEqual(curve.at(day), round(expected, 2), places=2)
+        curve = LinearCurve([(start, date(2026, 12, 20), 100)], DEFAULT_WORKING_WEEKDAYS)
+        self.assertEqual([curve.at(start + timedelta(days=i)) for i in range(4)], [33.33, 33.33, 66.67, 100])
+        days, sampled = sampled_dates([(date.min, date.max, 100)], start, [])
+        self.assertTrue(sampled)
+        self.assertLessEqual(len(days), 242)
+        self.assertIn(start, days)
+        self.assertEqual(days[0], date.min)
+        self.assertEqual(days[-1], date.max)
+
+    def test_progress_curve_versioned_observations_and_scope(self):
+        from datetime import datetime, timezone, timedelta
+        from models import ProjectBaselineProgressObservation
+        today = datetime.now(timezone.utc).date()
+        start = today - timedelta(days=(today.weekday() - 3) % 7 + 7)
+        day = lambda offset: (start + timedelta(days=offset)).isoformat()
+        pid = self.request("POST", "/api/projects", {
+            "code": "CURVE-V", "name": "Curve project", "start_date": day(0),
+        })["id"]
+        root = self.task(pid, "ROOT")
+        a = self.task(pid, "A", parent_task_id=root["id"], weight=60, progress=50,
+                      duration=3, planned_start=day(0))
+        b = self.task(pid, "B", parent_task_id=root["id"], weight=40, progress_type="quantity",
+                      duration=2, planned_start=day(4))
+        qty = self.request("POST", "/api/task-quantities", {
+            "task_id": b["id"], "unit": "m3", "original_quantity": 100,
+            "planned_quantity": 100, "actual_quantity": 25,
+        })
+        url = f"/api/projects/{pid}/schedule-baselines"
+        review = self.request("GET", url + "/preview")
+        self.request("POST", url, {"source": "recorded", "title": "Original", "reason": "Test",
+            "expected_digest": review["digest"], "expected_latest_version": 0}, 201)
+        curve_url = url + "/1/progress-curve"
+        obs_url = url + "/1/progress-observations"
+        def get():
+            return self.request("GET", curve_url)
+        def record(curve, status=201):
+            return self.request("POST", obs_url, {"expected_digest": curve["review_digest"], "note": "Checked"}, status)
+
+        def persisted_tasks():
+            with self.SessionLocal() as db:
+                return [tuple(getattr(task, col.name) for col in self.Task.__table__.columns)
+                        for task in db.query(self.Task).filter_by(project_id=pid).order_by(self.Task.id)]
+
+        before = persisted_tasks()
+        curve = get()
+        self.assertEqual(curve["as_of_date"], datetime.now(timezone.utc).date().isoformat())
+        points = {row["date"]: row["baseline"] for row in curve["points"]}
+        self.assertEqual([points[d] for d in (day(0), day(1), day(2), day(3), day(4), day(5))],
+                         [20, 20, 40, 60, 80, 100])
+        self.assertEqual(curve["actual_today"], 40)
+        self.assertAlmostEqual(sum(row["weight"] for row in curve["live_leaves"]), 100)
+        self.assertAlmostEqual(sum(row["weight"] * row["progress"] / 100 for row in curve["live_leaves"]), 40)
+        self.assertEqual(curve["observations"], [])
+        self.assertEqual(curve["history"], [])
+        first = record(curve)
+        self.assertEqual(before, persisted_tasks())
+        self.assertEqual(self.request("GET", obs_url + "/" + str(first["id"]))["snapshot"]["actual_progress"], 40)
+        self.assertEqual(get()["observations"][0]["progress"], 40)
+        record(curve, 409)  # reused/stale review
+        record(get(), 409)  # unchanged values still duplicate
+        stale = get()
+        self.request("PUT", f"/api/tasks/{a['id']}", {"progress": 80})
+        record(stale, 409)
+        self.assertEqual(get()["actual_today"], 58)
+        record(get())
+        self.request("PUT", f"/api/tasks/{a['id']}", {"progress": 50})
+        record(get())  # a genuine same-day reversal is permitted
+        observed = get()
+        self.assertEqual(len(observed["history"]), 3)
+        self.assertEqual([row["progress"] for row in observed["history"]], [40, 58, 40])
+        self.assertEqual(len(observed["observations"]), 1)
+        self.assertEqual(observed["observations"][0]["progress"], 40)
+
+        # Current weights do not rewrite the frozen comparison basis.
+        self.request("PUT", f"/api/tasks/{a['id']}", {"weight": 50, "planned_start": day(2)})
+        self.request("PUT", f"/api/tasks/{b['id']}", {"weight": 50})
+        changed = get()
+        self.assertEqual(changed["actual_today"], 40)
+        self.assertIn("frozen_weights_used", [item["code"] for item in changed["warnings"]])
+        self.assertNotEqual(changed["points"], curve["points"])
+        # Creating a new cell invalidates current/actual comparability, but
+        # never deletes old baseline or actual observations.
+        self.task(pid, "NEW", parent_task_id=root["id"], weight=0, include_in_progress=False,
+                  duration=1, planned_start=day(7))
+        changed = get()
+        self.assertIsNone(changed["actual_today"])
+        self.assertIsNone(changed["current_today"])
+        self.assertIsNone(changed["review_digest"])
+        self.assertIsNotNone(changed["baseline_today"])
+        self.assertEqual(len(changed["history"]), 3)
+        self.assertEqual(self.request("GET", url + "/1")["snapshot"], review["snapshot"])
+        with self.SessionLocal() as db:
+            self.assertEqual(db.query(ProjectBaselineProgressObservation).count(), 3)
+
+    def test_progress_curve_draft_weights_quantity_and_isolation(self):
+        pid = self.request("POST", "/api/projects", {
+            "code": "CURVE-DRAFT", "name": "Draft", "start_date": "2026-12-17",
+        })["id"]
+        a = self.task(pid, "A", duration=3, weight=40, progress_type="quantity")
+        url = f"/api/projects/{pid}/schedule-baselines"
+        def accept(version):
+            review = self.request("GET", url + "/preview?source=network")
+            self.request("POST", url, {"source": "network", "title": f"V{version}", "reason": "Test",
+                "expected_digest": review["digest"], "expected_latest_version": version-1}, 201)
+        accept(1)
+        draft = self.request("GET", url + "/1/progress-curve")
+        self.assertIsNone(draft["baseline_today"])
+        self.assertEqual(draft["weight_issues"][0]["code"], "weights_incomplete")
+        self.assertIsNone(draft["review_digest"])
+        self.request("PUT", f"/api/tasks/{a['id']}", {"weight": 100})
+        accept(2)
+        current = self.request("GET", url + "/2/progress-curve")
+        self.assertIsNotNone(current["baseline_today"])
+        self.assertIsNone(current["actual_today"])
+        self.assertIn("quantity_unavailable", [x["code"] for x in current["actual_issues"]])
+        self.request("POST", url + "/2/progress-observations", {"expected_digest": "0"*64, "note": "Test"}, 409)
+        other = self.project("CURVE-OTHER")["id"]
+        self.request("GET", f"/api/projects/{other}/schedule-baselines/2/progress-curve", status=404)
+        self.request("GET", url + "/2/progress-observations/12345", status=404)
 
 
 if __name__ == "__main__":

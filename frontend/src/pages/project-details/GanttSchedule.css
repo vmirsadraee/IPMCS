@@ -316,3 +316,28 @@
   .project-details-page .gantt-progress { margin-left: 19px; }
   .project-details-page .gantt-controls { gap: 8px; }
 }
+
+.project-details-page .gantt-baseline-select select {
+  max-width: 210px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  color: #334155;
+  background: #fff;
+  font: inherit;
+}
+.project-details-page .gantt-key-baseline {
+  background: #f1f5f9;
+  border: 1px dashed #64748b;
+}
+.project-details-page .gantt-bar--baseline {
+  top: 3px;
+  height: 8px;
+  background: #dce3eb;
+  border: 1px dashed #52647a;
+  border-radius: 2px;
+}
+
+.project-details-page .gantt-baseline-select { flex-wrap: wrap; max-width: 100%; min-width: 0; }
+.project-details-page .gantt-baseline-select select { max-width: min(210px, 100%); }

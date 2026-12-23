@@ -1,0 +1,42 @@
+.project-details-page .progress-curve { min-width: 0; }
+.project-details-page .curve-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 14px 0; }
+.project-details-page .curve-controls label, .project-details-page .curve-capture label { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; color: #334155; }
+.project-details-page .curve-controls label { flex: 1 1 240px; max-width: 390px; }
+.project-details-page .curve-controls select, .project-details-page .curve-capture input { border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; padding: 8px 10px; font: inherit; width: 100%; box-sizing: border-box; }
+.project-details-page .curve-controls button, .project-details-page .curve-capture button, .project-details-page .curve-more { padding: 9px 12px; background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; border-radius: 6px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.project-details-page .curve-capture .curve-primary { background: #2563eb; color: #fff; border-color: #2563eb; justify-self: start; }
+.project-details-page .progress-curve button:disabled { opacity: .5; cursor: not-allowed; }
+.project-details-page .curve-date { color: #475569; font-size: 12px; font-weight: 600; margin: 14px 0 7px; }
+.project-details-page .curve-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(140px,1fr)); gap: 8px; margin: 10px 0; }
+.project-details-page .curve-metrics > div { background: #f8fafc; border: 1px solid #dbe3eb; border-radius: 7px; padding: 12px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.project-details-page .curve-metrics small { font-size: 12px; color: #475569; }
+.project-details-page .curve-metrics strong { font-size: 21px; color: #1e293b; }
+.project-details-page .curve-metrics .curve-negative { color: #b42318; }
+.project-details-page .curve-metrics .curve-positive { color: #16794f; }
+.project-details-page .curve-legend { display: flex; flex-wrap: wrap; gap: 8px 15px; color: #475569; font-size: 12px; margin: 15px 0 8px; }
+.project-details-page .curve-legend span { display: inline-flex; gap: 6px; align-items: center; }
+.project-details-page .curve-legend i { width: 22px; border-top: 3px solid #2563eb; }
+.project-details-page .curve-legend .curve-key-baseline { border-top: 3px dashed #64748b; }
+.project-details-page .curve-legend .curve-key-observed { width: 9px; height: 9px; background: #16835f; border: none; border-radius: 50%; }
+.project-details-page .curve-legend .curve-key-live { width: 10px; height: 10px; background: #fff; border: 2px solid #16835f; border-radius: 50%; }
+.project-details-page .curve-chart-scroll { max-width: 100%; overflow-x: auto; border: 1px solid #dbe3eb; border-radius: 8px; background: #fff; direction: ltr; }
+.project-details-page .curve-chart-scroll svg { width: 100%; min-width: 570px; display: block; }
+.project-details-page .curve-warning, .project-details-page .curve-success { background: #fffbeb; color: #92400e; border: 1px solid #f1d3a9; border-radius: 6px; padding: 10px; margin: 10px 0; font-size: 13px; overflow-wrap: anywhere; }
+.project-details-page .curve-warning ul { margin: 5px 0 0; padding-inline-start: 20px; }
+.project-details-page .curve-success { background: #ecfdf5; border-color: #a7f3d0; color: #166534; }
+.project-details-page .curve-capture { display: grid; gap: 10px; padding: 14px; border: 1px solid #dbe3eb; border-radius: 8px; margin: 16px 0; }
+.project-details-page .curve-capture strong, .project-details-page .progress-curve h3 { font-size: 15px; color: #1e293b; margin: 10px 0; }
+.project-details-page .curve-capture p { margin: 0; }
+.project-details-page .curve-history-table { min-width: 520px; }
+.project-details-page .curve-history-table th:first-child, .project-details-page .curve-history-table td:first-child { width: 176px; min-width: 176px; max-width: 176px; }
+.project-details-page .curve-history-table td:last-child { white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.project-details-page .curve-more { margin-top: 10px; }
+@media (max-width: 600px) {
+  .project-details-page .curve-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .project-details-page .curve-metrics strong { font-size: 17px; }
+  .project-details-page .curve-controls label { flex-basis: 100%; max-width: 100%; }
+}
+
+.project-details-page .curve-breakdown { margin: 12px 0; color: #334155; font-size: 13px; }
+.project-details-page .curve-breakdown summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
+.project-details-page .curve-breakdown-table { min-width: 520px; }
