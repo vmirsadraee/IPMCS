@@ -1,0 +1,40 @@
+.project-details-page .baseline-schedule { min-width: 0; }
+.project-details-page .baseline-card { min-width: 0; padding: 14px; margin: 14px 0; border: 1px solid #dbe3eb; border-radius: 8px; background: #fff; }
+.project-details-page .baseline-card h3 { margin: 0 0 12px; font-size: 15px; color: #1e293b; }
+.project-details-page .baseline-card h4 { margin: 16px 0 10px; font-size: 14px; color: #334155; }
+.project-details-page .baseline-actions { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 12px 0; }
+.project-details-page .baseline-actions label, .project-details-page .baseline-form label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; color: #334155; min-width: 0; }
+.project-details-page .baseline-actions label { flex: 1 1 220px; max-width: 380px; }
+.project-details-page .baseline-actions select, .project-details-page .baseline-form input:not([type="checkbox"]), .project-details-page .baseline-form textarea { width: 100%; box-sizing: border-box; border: 1px solid #cbd5e1; border-radius: 5px; padding: 8px; font: inherit; color: #1e293b; background: #fff; }
+.project-details-page .baseline-actions button, .project-details-page .baseline-form button { border: 1px solid #cbd5e1; background: #f1f5f9; color: #334155; font: inherit; font-size: 12px; font-weight: 600; padding: 8px 11px; border-radius: 5px; cursor: pointer; }
+.project-details-page .baseline-actions .baseline-primary, .project-details-page .baseline-form .baseline-primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+.project-details-page .baseline-schedule button:disabled { opacity: .5; cursor: not-allowed; }
+.project-details-page .baseline-summary { display: grid; grid-template-columns: repeat(auto-fit,minmax(115px,1fr)); gap: 10px; padding: 10px; background: #f1f5f9; border-radius: 6px; margin: 12px 0; }
+.project-details-page .baseline-summary > div { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.project-details-page .baseline-summary small, .project-details-page .baseline-record small { font-size: 11px; color: #64748b; }
+.project-details-page .baseline-summary strong { font-size: 13px; color: #1e293b; overflow-wrap: anywhere; }
+.project-details-page .baseline-record { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 15px; }
+.project-details-page .baseline-record p { width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; font-size: 13px; color: #475569; }
+.project-details-page .baseline-cell-name { display: flex; gap: 5px; align-items: center; min-width: 0; }
+.project-details-page .baseline-cell-name > div { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.project-details-page .baseline-cell-name small, .project-details-page .baseline-table td small { display: block; font-size: 10px; color: #64748b; margin-top: 3px; }
+.project-details-page .baseline-table { min-width: max-content; }
+.project-details-page .baseline-table td.baseline-late { color: #b42318; font-weight: 700; }
+.project-details-page .baseline-table td.baseline-early { color: #16794f; font-weight: 700; }
+.project-details-page .baseline-links { margin: 12px 0; color: #475569; font-size: 12px; }
+.project-details-page .baseline-links summary { cursor: pointer; font-weight: 600; }
+.project-details-page .baseline-links ul, .project-details-page .baseline-warnings ul { padding-inline-start: 20px; margin: 7px 0; }
+.project-details-page .baseline-warnings, .project-details-page .baseline-success { margin: 12px 0; border: 1px solid #f1d3a9; border-radius: 6px; background: #fffbeb; color: #92400e; font-size: 13px; padding: 10px; overflow-wrap: anywhere; }
+.project-details-page .baseline-success { background: #ecfdf5; border-color: #a7f3d0; color: #166534; }
+.project-details-page .baseline-form { display: grid; gap: 12px; margin-top: 16px; }
+.project-details-page .baseline-form label.baseline-confirm { flex-direction: row; align-items: flex-start; font-weight: 500; }
+.project-details-page .baseline-form .baseline-primary { justify-self: start; }
+@media (max-width: 600px) {
+  .project-details-page .baseline-card { padding: 10px; }
+  .project-details-page .baseline-summary { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .project-details-page .baseline-actions label { flex-basis: 100%; max-width: 100%; }
+}
+@media (max-width: 600px) {
+  .project-details-page .baseline-table tr > :first-child { min-width: 126px; width: 126px; max-width: 126px; }
+  .project-details-page .baseline-cell-name > div { max-width: 90px; }
+}

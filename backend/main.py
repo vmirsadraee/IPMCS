@@ -6,6 +6,7 @@ from project_routes import router as project_router
 from task_routes import router as task_router
 from readiness_routes import router as readiness_router
 from execution_routes import router as execution_router
+from baseline_routes import router as baseline_router
 
 
 app = FastAPI(title="IPMCS API")
@@ -61,3 +62,5 @@ app.include_router(project_router)
 app.include_router(task_router)
 app.include_router(readiness_router)
 app.include_router(execution_router)
+
+app.include_router(baseline_router)

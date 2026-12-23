@@ -751,3 +751,33 @@ class TaskExecutionBaseline(Base):
             name="ck_execution_baseline_nonnegative",
         ),
     )
+
+
+# =========================================
+# Project schedule baselines (append-only versions)
+# =========================================
+
+class ProjectScheduleBaseline(Base):
+    __tablename__ = "project_schedule_baselines"
+
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    version = Column(Integer, nullable=False)
+    title = Column(String(200), nullable=False)
+    reason = Column(Text, nullable=False)
+    source = Column(String(20), nullable=False)
+    accepted_at = Column(DateTime, nullable=False)
+    digest = Column(String(64), nullable=False)
+    activity_count = Column(Integer, nullable=False)
+    planned_start = Column(Date, nullable=False)
+    planned_finish = Column(Date, nullable=False)
+    # A complete immutable document: no foreign keys to mutable tasks/links.
+    snapshot = Column(JSON, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("project_id", "version", name="uq_project_schedule_baseline_version"),
+        CheckConstraint("version >= 1", name="ck_project_schedule_baseline_version"),
+        CheckConstraint("source IN ('recorded', 'network')", name="ck_project_schedule_baseline_source"),
+        CheckConstraint("activity_count >= 1", name="ck_project_schedule_baseline_count"),
+        CheckConstraint("planned_finish >= planned_start", name="ck_project_schedule_baseline_dates"),
+    )

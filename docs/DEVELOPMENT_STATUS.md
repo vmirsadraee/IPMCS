@@ -42,6 +42,83 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
+### Versioned cellular schedule baselines --- 2026-12-22
+
+Prepared on the confirmed pushed Gantt checkpoint `682195f`. The user
+reported all seven frontend model tests and a successful production
+build, then committed and pushed the Gantt milestone. The new fourth
+Schedule mode, Baselines, supports deliberate local acceptance.
+
+- A version captures the selected complete source (recorded calendar
+  plan or earliest CPM projection), project reference and effective
+  working weekdays, absolute dates and zero-based working-day offsets,
+  hierarchy/identity, derived cell envelopes, durations, frozen weights,
+  progress methods and inclusion, relationships and CPM critical/float
+  metadata where applicable. Actual dates and progress are NOT frozen as
+  planned values. The recorded plan and CPM preview remain independent;
+  acceptance never writes projected dates into tasks.
+- Both sources require a project calendar reference and valid date
+  boundaries. Empty/incomplete/invalid graphs, non-working or
+  pre-reference recorded boundaries, missing dates and recorded link
+  violations block acceptance. Recorded dates must satisfy the exact
+  FS/SS/FF/SF working-day lag and composite FS semantics of the network.
+  Existing legacy stored offsets are not overwritten or treated as
+  authoritative; mismatches are warned. No-links and stored-plan
+  conflicts are visible in the review. Progress-weight completeness
+  is not a prerequisite for this **time** baseline.
+- The user must review a candidate, provide a title and reason, and
+  explicitly acknowledge acceptance. The API hashes canonical snapshot
+  contents, checks the reviewed digest and latest version under a
+  SQLite write transaction, and rejects stale or duplicate requests.
+  Version numbers are project-scoped and sequential. Read previews and
+  details use a coherent SQLite read transaction. No update/delete
+  endpoints exist; even project deletion is blocked when accepted
+  versions exist. These are local accepted versions, not an authenticated
+  contractual approval/signature or tamper-proof external audit log.
+- The new `project_schedule_baselines` table stores a compact
+  self-contained JSON document per version with indexed project/version
+  metadata (unique constraint). Task and link references are frozen IDs,
+  not foreign keys to mutable live rows. Existing supported operations
+  do not delete/reuse individual task IDs; before adding a task deletion
+  feature, implement durable task identity. The history list defers JSON
+  retrieval; preview and detail batch-load the project and its tasks/
+  links, with iterative hierarchy rollups and a subtree shape digest.
+- Selecting any historical version compares it to **current recorded**
+  dates, not a fresh CPM result. Finish variance is signed calendar
+  days (positive = later), distinct from working-day float. Unavailable
+  dates and changed parent/subtree scope suppress misleading variance.
+  Renames, newly added/missing cells and changed project calendar
+  reference are made visible. Old versions stay fixed after later
+  edits/acceptance. The baseline table preserves its own hierarchy and
+  expand/collapse, independent of the current WBS shape.
+- Migration `71bc942fe6d1` adds only the new baseline table. Back up
+  the existing SQLite database before `alembic upgrade head`, using
+  the application backend directory as the working directory. Existing
+  project/task tables are not rebuilt or changed. Downgrade refuses to
+  discard a nonempty baseline table. Startup create_all and migration
+  are compatible. No new runtime dependency was added.
+
+| Check | Result |
+|---|---|
+| Backend API regression | All 19 groups passed; three new groups cover versions, stale/double acceptance, dependency/date diagnostics, cross-project isolation, actual/plan variance, changed scope and snapshot integrity |
+| Scale | 1,011-cell preview and historical comparison each required at most four SELECT queries |
+| Migration | Existing populated DB upgrade preserved project/task rows; fresh create_all plus upgrade passed; nonempty downgrade blocked |
+| Frontend model tests | All seven existing Gantt groups passed |
+| Frontend production build | Passed |
+| Frontend lint | Six pre-existing warnings, zero errors |
+| Chromium smoke test | Review/collapse/confirm, version creation and selection, stale review failure, variance refresh, Persian mobile table and no task writes |
+
+All backend, migration and browser checks ran against temporary SQLite
+databases. Browser/migration checks are targeted ad-hoc scripts;
+permanent API coverage is in `backend/tests/test_api_regression.py`.
+User-local migration, UI verification, commit and push remain pending.
+
+Current scope: no active-version pointer, restore-to-current-plan action,
+baseline overlay on Gantt, time-phased physical progress baseline,
+execution-driven forecast, public holidays, formal approval roles or
+automated contractual acceptance. Older accepted versions are selectable;
+the newest is initially shown, without changing any stored plan.
+
 ### Interactive cellular Gantt --- 2026-12-22
 
 Prepared against the verified GitHub main checkpoint `043e497`, after
@@ -93,8 +170,8 @@ Verification against the exact CPM checkpoint text:
 Browser checks used a temporary database and an ad-hoc smoke script;
 the browser screenshots were visually reviewed. The seven permanent
 model tests use Node's built-in test runner, not an added dependency.
-User-local functional verification and the new patch commit/push remain
-pending.
+User confirmed seven frontend tests, production build and commit/push
+as `682195f`. Broad user-local functional regression was not reported.
 
 ### Cellular precedence network and CPM preview --- 2026-12-22
 
@@ -450,12 +527,12 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-GitHub main was verified at `043e497` (cellular precedence network
-and CPM milestone). The user confirmed the prior CPM patch's sixteen
-backend regression groups and production build. The new Gantt patch
-uses this exact committed source as its baseline. Verify the local HEAD
-and apply --check before applying; the Gantt milestone is not yet
-confirmed committed or pushed.
+GitHub commit `682195f` (Implement interactive cellular Gantt chart)
+was confirmed pushed by the user; all ten changed-file blobs were
+verified against the working baseline. The new versioned schedule
+baseline patch is based on this exact committed source. Check local
+HEAD, apply --check, back up the database, and migrate before running
+the new version. This milestone is not yet committed or pushed.
 
 ### Git safety rules
 
@@ -494,7 +571,8 @@ Live calculation before Save is not implemented.
 
 The Schedule tab includes a read-only recorded hierarchical plan,
 a separate CPM network projection with explicit relationship controls,
-and an interactive read-only Gantt over either data source.
+an interactive read-only Gantt over either data source, and versioned
+local schedule acceptance/comparison.
 Composite dates and duration are derived in the backend. Legacy summary
 schedules are preserved separately; network results do not overwrite
 recorded dates. It is not a complete baseline/forecast management interface.
@@ -510,6 +588,7 @@ in `frontend/src/pages/project-details/`:
 - `NetworkSchedule.jsx`: CPM preview, diagnostics and relationship controls.
 - `GanttSchedule.jsx` and `GanttSchedule.css`: cohesive interactive chart and its scoped styling.
 - `ganttModel.js`: pure temporal projection, interval geometry and link layout, tested by `frontend/tests/gantt-model.test.js`.
+- `BaselineSchedule.jsx` and `BaselineSchedule.css`: version history, review/acceptance, and hierarchical variance table.
 - `utils.js`: shared translation, progress and schedule-display helpers.
 
 `ProjectDetails.css` contains the new table and active-tab styles.
@@ -532,6 +611,8 @@ about 800 nonblank lines, to keep closely related WBS behavior together.
   calculation using a shared cached per-project snapshot.
 - `network_service.py`: project network load, cellular precedence gates,
   expanded cycle validation and read-only CPM forward/backward pass.
+- `baseline_service.py`: pure candidate construction, frozen cellular scope and variance comparison.
+- `baseline_routes.py`: consistent review/read, serialized acceptance, version history and integrity checks.
 - `database.py`: existing engine and session factory, plus the shared
   `get_db` dependency; `main.get_db` remains available for test overrides.
 
@@ -612,12 +693,14 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Apply and locally verify the Gantt patch, then review, commit and push.
-The next objective is a deliberate plan acceptance / baseline workflow,
-with separate immutable versions of approved plans, and later
-execution-driven forecasting. Agree on release/date constraints,
-baseline versioning and approval semantics before modifying persisted
-dates. Never silently replace existing planned or actual dates.
+Apply and locally verify the baseline patch, with a SQLite backup and
+Alembic upgrade, then review, commit and push. The next objective can
+be baseline-versus-current Gantt overlays and a time-phased planned
+physical-progress model. Agree on progress distribution assumptions
+and data-date/history semantics before calculating a planned progress
+curve. Later, introduce execution-driven forecast logic. Never silently
+replace or approve current dates or conflate physical progress with
+elapsed time.
 
 Future objectives should be selected one at a time. Public holidays,
 custom calendars, negative lag, zero-duration milestones and resource

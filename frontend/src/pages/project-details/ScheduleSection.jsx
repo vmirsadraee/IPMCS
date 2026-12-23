@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { progressIssue, scheduleIssue, visibleRows } from "./utils";
 import NetworkSchedule from "./NetworkSchedule";
 import GanttSchedule from "./GanttSchedule";
+import BaselineSchedule from "./BaselineSchedule";
 
 // The API owns the day calculation. Never replace a stored value with
 // a projection, and never write either value back when displaying it.
@@ -49,11 +50,16 @@ export default function ScheduleSection({
         <button type="button" aria-pressed={mode === "gantt"} onClick={() => setMode("gantt")}>
           {t("ganttTitle")}
         </button>
+        <button type="button" aria-pressed={mode === "baseline"} onClick={() => setMode("baseline")}>
+          {t("baselineTitleTab")}
+        </button>
       </div>
       {mode === "network" ? (
         <NetworkSchedule key={projectId} {...{t, tasks, projectId, expandedTasks, toggleTask, onChanged}} />
       ) : mode === "gantt" ? (
         <GanttSchedule key={projectId} {...{t, tasks, projectId, expandedTasks, toggleTask}} />
+      ) : mode === "baseline" ? (
+        <BaselineSchedule key={projectId} {...{t, projectId}} />
       ) : <>
       <div className="schedule-reference">
         <strong>{t("scheduleReference")}</strong>

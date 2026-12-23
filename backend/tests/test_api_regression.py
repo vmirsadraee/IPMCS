@@ -627,6 +627,33 @@ class APIRegressionTests(unittest.TestCase):
         self.assertEqual(len(network["activities"]), 1011)
         self.assertLessEqual(len(selects), 3)
 
+        # Baselines reuse the same batched network load, not one query per cell.
+        self.request("PUT", f"/api/projects/{pid}", {
+            "code": "CELL-SCALE", "name": "CELL-SCALE", "start_date": "2026-12-17",
+        })
+        url = f"/api/projects/{pid}/schedule-baselines"
+        selects.clear()
+        event.listen(engine, "before_cursor_execute", count_select)
+        try:
+            preview = self.request("GET", url + "/preview?source=network")
+        finally:
+            event.remove(engine, "before_cursor_execute", count_select)
+        self.assertEqual(preview["status"], "ready")
+        self.assertEqual(len(preview["snapshot"]["activities"]), 1011)
+        self.assertLessEqual(len(selects), 4, f"Unexpected per-cell baseline queries: {len(selects)}")
+        self.request("POST", url, {
+            "source": "network", "title": "Scale", "reason": "Scale test",
+            "expected_digest": preview["digest"], "expected_latest_version": 0,
+        }, 201)
+        selects.clear()
+        event.listen(engine, "before_cursor_execute", count_select)
+        try:
+            detail = self.request("GET", url + "/1")
+        finally:
+            event.remove(engine, "before_cursor_execute", count_select)
+        self.assertEqual(len(detail["comparison"]["rows"]), 1011)
+        self.assertLessEqual(len(selects), 4)
+
     def test_network_precedence_and_float(self):
         pid = self.request("POST", "/api/projects", {
             "code": "CPM", "name": "Network", "start_date": "2026-12-18",
@@ -972,6 +999,149 @@ class APIRegressionTests(unittest.TestCase):
         self.assertEqual(summary["cumulative_quantity"], 45)
         self.assertEqual(summary["quantity_progress"], 45)
         self.assertEqual(self.request("GET", url + "/progress")["progress"], 45)
+
+
+    def test_schedule_baseline_versions_and_variance(self):
+        pid = self.request("POST", "/api/projects", {
+            "code": "BASE-V", "name": "Versioned plan", "start_date": "2026-12-17",
+        })["id"]
+        root = self.task(pid, "ROOT")
+        a = self.task(pid, "A", parent_task_id=root["id"], weight=50, duration=2, planned_start="2026-12-17")
+        b = self.task(pid, "B", parent_task_id=root["id"], weight=50, duration=2, planned_start="2026-12-20")
+        link = self.request("POST", "/api/task-dependencies", {
+            "predecessor_task_id": a["id"], "successor_task_id": b["id"], "dependency_type": "FS", "lag_days": 0,
+        })
+        url = f"/api/projects/{pid}/schedule-baselines"
+        self.assertEqual(self.request("GET", url), [])
+
+        def persisted_tasks():
+            with self.SessionLocal() as db:
+                return [tuple(getattr(task, col.name) for col in self.Task.__table__.columns)
+                        for task in db.query(self.Task).filter_by(project_id=pid).order_by(self.Task.id)]
+
+        before = persisted_tasks()
+        review = self.request("GET", url + "/preview?source=recorded")
+        self.assertEqual(review["status"], "ready")
+        self.assertEqual(review["snapshot"]["duration"], 4)
+        self.assertEqual(review["snapshot"]["dependencies"][0]["id"], link["id"])
+        self.assertEqual(review["snapshot"]["activities"][0]["planned_finish"], "2026-12-21")
+        payload = {
+            "source": "recorded", "title": "Original plan", "reason": "Initial acceptance",
+            "expected_digest": review["digest"], "expected_latest_version": 0,
+        }
+        version = self.request("POST", url, payload, 201)
+        self.assertEqual(version["version"], 1)
+        self.assertEqual(before, persisted_tasks())
+        first = self.request("GET", url + "/1")
+        self.assertEqual(first["snapshot"], review["snapshot"])
+        self.assertEqual(first["comparison"]["rows"][0]["planned_finish_variance"], 0)
+        self.assertIsNone(first["comparison"]["rows"][0]["actual_finish_variance"])
+        self.request("POST", url, payload, 409)  # stale version
+        self.request("POST", url, {**payload, "expected_latest_version": 1}, 409)  # duplicate
+        self.request("PUT", url + "/1", {"title": "Changed"}, 405)
+        self.request("DELETE", url + "/1", status=405)
+        self.request("DELETE", f"/api/projects/{pid}", status=409)
+        other = self.project("BASE-OTHER")["id"]
+        self.request("GET", f"/api/projects/{other}/schedule-baselines/1", status=404)
+
+        self.request("PUT", f"/api/tasks/{a['id']}", {
+            "progress": 25, "actual_start": "2026-12-17", "actual_finish": "2026-12-20",
+        })
+        self.assertEqual(self.request("GET", url + "/preview")["digest"], review["digest"])
+        self.request("PUT", f"/api/tasks/{b['id']}", {"planned_start": "2026-12-22"})
+        latest = self.request("GET", url + "/1")
+        compared = {row["task_id"]: row for row in latest["comparison"]["rows"]}
+        self.assertEqual(compared[a["id"]]["actual_finish_variance"], 1)
+        self.assertEqual(compared[b["id"]]["planned_finish_variance"], 2)
+        self.assertEqual(latest["snapshot"], first["snapshot"])
+        self.request("POST", url, {**payload, "expected_latest_version": 1}, 409)
+        second = self.request("GET", url + "/preview?source=network")
+        self.assertEqual(second["status"], "ready")
+        self.assertEqual(second["snapshot"]["activities"][0]["planned_finish"], "2026-12-21")
+        before = persisted_tasks()
+        self.request("POST", url, {
+            **payload, "source": "network", "title": "Revised network",
+            "reason": "Alternative schedule explicitly accepted",
+            "expected_digest": second["digest"], "expected_latest_version": 1,
+        }, 201)
+        self.assertEqual(before, persisted_tasks())
+        versions = self.request("GET", url)
+        self.assertEqual([x["version"] for x in versions], [2, 1])
+        self.assertNotIn("snapshot", versions[0])
+        self.assertEqual(self.request("GET", url + "/1")["snapshot"], first["snapshot"])
+        self.assertEqual(self.request("GET", url + "/2")["snapshot"], second["snapshot"])
+
+        new = self.task(pid, "NEW", parent_task_id=root["id"], duration=1,
+                        planned_start="2026-12-24", weight=0, include_in_progress=False)
+        self.request("PUT", f"/api/projects/{pid}", {"code": "BASE-V", "name": "Versioned plan", "start_date": "2026-12-15"})
+        changed = self.request("GET", url + "/1")
+        self.assertTrue(changed["reference_changed"])
+        compared = {row["task_id"]: row for row in changed["comparison"]["rows"]}
+        self.assertEqual(compared[root["id"]]["status"], "scope_changed")
+        self.assertIsNone(compared[root["id"]]["planned_finish_variance"])
+        self.assertEqual(compared[b["id"]]["planned_finish_variance"], 2)
+        self.assertEqual(changed["comparison"]["new_tasks"][0]["task_id"], new["id"])
+        self.assertEqual(changed["snapshot"], first["snapshot"])
+
+    def test_schedule_baseline_diagnostics_and_stale_review(self):
+        pid = self.project("BASE-BLOCK")["id"]
+        url = f"/api/projects/{pid}/schedule-baselines"
+        self.assertEqual(self.request("GET", url + "/preview")["issues"][0]["code"], "baseline_empty")
+        a = self.task(pid, "A", duration=2)
+        self.assertEqual(self.request("GET", url + "/preview?source=network")["issues"][0]["code"], "baseline_reference_required")
+        self.request("PUT", f"/api/projects/{pid}", {"code": "BASE-BLOCK", "name": "BASE-BLOCK", "start_date": "2026-12-17"})
+        self.assertEqual(self.request("GET", url + "/preview")["status"], "blocked")
+        review = self.request("GET", url + "/preview?source=network")
+        self.assertEqual(review["status"], "ready")
+        payload = {"source": "network", "title": "Proposed", "reason": "Review",
+                   "expected_digest": review["digest"], "expected_latest_version": 0}
+        self.request("PUT", f"/api/tasks/{a['id']}", {"duration": 3, "planned_start": "2026-12-17"})
+        self.request("POST", url, payload, 409)
+        self.assertEqual(self.request("GET", url), [])
+        b = self.task(pid, "B", duration=1, planned_start="2026-12-19")
+        self.request("POST", "/api/task-dependencies", {
+            "predecessor_task_id": a["id"], "successor_task_id": b["id"], "dependency_type": "FS", "lag_days": 1,
+        })
+        blocked = self.request("GET", url + "/preview?source=recorded")
+        self.assertEqual(blocked["status"], "blocked")
+        self.assertIn("baseline_link_conflict", [x["code"] for x in blocked["issues"]])
+        self.assertIsNone(blocked["snapshot"])
+        projected = self.request("GET", url + "/preview?source=network")
+        self.assertEqual(projected["status"], "ready")
+        self.assertEqual(projected["snapshot"]["activities"][-1]["planned_start"], "2026-12-22")
+        self.request("POST", url, {**payload, "expected_digest": projected["digest"], "reason": "  "}, 422)
+        self.request("POST", url, {**payload, "expected_digest": projected["digest"]}, 201)
+        self.request("PUT", f"/api/tasks/{a['id']}", {"planned_start": "2026-12-18"})
+        rejected = self.request("GET", url + "/preview?source=recorded")
+        self.assertIn("baseline_working_boundary", [x["code"] for x in rejected["issues"]])
+        huge = self.task(pid, "HUGE", duration=4_000_000)
+        overflow = self.request("GET", url + "/preview?source=network")
+        self.assertEqual(overflow["status"], "blocked")
+        self.assertIn("baseline_calendar_unavailable", [x["code"] for x in overflow["issues"]])
+        self.assertEqual(len(self.request("GET", url)), 1)
+
+    def test_schedule_baseline_simultaneous_acceptance_and_integrity(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from models import ProjectScheduleBaseline
+        pid = self.request("POST", "/api/projects", {
+            "code": "BASE-RACE", "name": "Concurrent approval", "start_date": "2026-12-17",
+        })["id"]
+        self.task(pid, "A", duration=2)
+        url = f"/api/projects/{pid}/schedule-baselines"
+        review = self.request("GET", url + "/preview?source=network")
+        data = {"source": "network", "title": "Concurrent", "reason": "Test",
+                "expected_digest": review["digest"], "expected_latest_version": 0}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            codes = list(pool.map(lambda _: self.client.post(url, json=data).status_code, range(2)))
+        self.assertEqual(sorted(codes), [201, 409])
+        self.assertEqual(len(self.request("GET", url)), 1)
+        # Simulate unauthorized database-level corruption in the isolated
+        # test database; the read API must detect it rather than show false data.
+        with self.SessionLocal() as db:
+            row = db.query(ProjectScheduleBaseline).filter_by(project_id=pid, version=1).one()
+            row.snapshot = {**row.snapshot, "project_name": "Corrupted"}
+            db.commit()
+        self.request("GET", url + "/1", status=409)
 
 
 if __name__ == "__main__":

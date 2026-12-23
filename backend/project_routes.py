@@ -12,6 +12,7 @@ from models import (
     TaskExecutionReport,
     TaskExecutionReportHistory,
     TaskExecutionBaseline,
+    ProjectScheduleBaseline,
 )
 from schemas import (
     ProjectCreate,
@@ -529,6 +530,11 @@ def delete_project(
             status_code=404,
             detail="Project not found",
         )
+
+    # Accepted project baselines are historical records. Do not silently
+    # destroy them through the existing project deletion workflow.
+    if db.query(ProjectScheduleBaseline.id).filter_by(project_id=project_id).first():
+        raise HTTPException(409, "Projects with accepted schedule baselines cannot be deleted.")
 
     try:
 
