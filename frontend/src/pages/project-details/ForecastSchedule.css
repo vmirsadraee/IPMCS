@@ -1,0 +1,30 @@
+.project-details-page .forecast-panel { min-width: 0; }
+.project-details-page .forecast-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin: 14px 0; }
+.project-details-page .forecast-controls label, .project-details-page .forecast-filter label {
+  display: flex; flex-direction: column; gap: 5px; font-size: 13px; font-weight: 600; color: #334155; min-width: 0;
+}
+.project-details-page .forecast-controls label { flex: 1 1 230px; max-width: 390px; }
+.project-details-page .forecast-controls select, .project-details-page .forecast-controls input, .project-details-page .forecast-filter select, .project-details-page .forecast-table input {
+  padding: 8px; font: inherit; background: #fff; color: #334155; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box;
+}
+.project-details-page .forecast-controls select { width: 100%; }
+.project-details-page .forecast-primary, .project-details-page .forecast-secondary {
+  padding: 9px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f1f5f9; color: #334155; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.project-details-page .forecast-primary { color: #fff; border-color: #2563eb; background: #2563eb; }
+.project-details-page .forecast-panel button:disabled { opacity: .5; cursor: not-allowed; }
+.project-details-page .forecast-date { font-size: 12px; font-weight: 600; color: #475569; }
+.project-details-page .forecast-warning { border: 1px solid #f1d49b; background: #fff9eb; color: #854d0e; padding: 10px 12px; border-radius: 7px; font-size: 13px; margin: 10px 0; overflow-wrap: anywhere; }
+.project-details-page .forecast-warning ul, .project-details-page .forecast-panel .network-issues ul { padding-inline-start: 20px; margin-block: 6px; max-height: 250px; overflow-y: auto; }
+.project-details-page .forecast-filter { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px; }
+.project-details-page .forecast-table-scroll { max-height: 620px; overflow: auto; }
+.project-details-page .forecast-table { min-width: 1090px; }
+.project-details-page .forecast-table input[type="number"] { width: 90px; }
+.project-details-page .forecast-table input[type="date"] { width: 141px; }
+.project-details-page .forecast-table td small { display: block; font-size: 11px; color: #64748b; margin-top: 5px; }
+.project-details-page .forecast-table td .forecast-required { color: #92400e; }
+.project-details-page .forecast-empty { padding: 12px; }
+
+.project-details-page .forecast-controls .forecast-project-release { flex: 0 1 190px; max-width: 100%; }
+.project-details-page .forecast-controls .forecast-project-release input { width: 100%; }
+.project-details-page .forecast-table td small bdi { white-space: nowrap; }

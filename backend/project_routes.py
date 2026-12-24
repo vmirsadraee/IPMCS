@@ -1,3 +1,6 @@
+from datetime import datetime, timezone
+from sqlalchemy import func
+
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -13,6 +16,7 @@ from models import (
     TaskExecutionReportHistory,
     TaskExecutionBaseline,
     ProjectScheduleBaseline,
+    TaskExecutionConstraint,
 )
 from schemas import (
     ProjectCreate,
@@ -22,11 +26,15 @@ from schemas import (
     ProjectWBSResponse,
     ProjectSetupCreate,
     NetworkScheduleResponse,
+    ForecastRequest,
 )
 from task_service import resolve_planned_finish
 from cell_service import CellProgress, validate_progress_input
 from calendar_service import project_day_from_planned_date
 from network_service import load_network, calculate_network
+from forecast_service import calculate_forecast
+from variance_service import scenario_sensitivity
+from baseline_service import digest_of
 
 
 router = APIRouter()
@@ -834,3 +842,43 @@ def get_project_network_schedule(project_id: int, db: Session = Depends(get_db))
         raise HTTPException(status_code=404, detail="Project not found")
     tasks, links = load_network(db, project.id)
     return calculate_network(project, tasks, links)
+
+@router.post("/api/projects/{project_id}/schedule-forecast")
+def preview_project_forecast(project_id: int, payload: ForecastRequest, db: Session = Depends(get_db)):
+    """POST only transports scenario inputs. Neither the scenario nor dates are written."""
+    db.connection().exec_driver_sql("BEGIN")  # coherent SQLite snapshot
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(404, "Project not found")
+    tasks, links = load_network(db, project.id)
+    inputs = {row.task_id: row for row in payload.inputs}
+    ids = {task.id for task in tasks}
+    if len(inputs) != len(payload.inputs) or not inputs.keys() <= ids:
+        raise HTTPException(422, "Each scenario input must identify a distinct cell in this project.")
+    baseline = None
+    if payload.baseline_version is not None:
+        baseline = db.query(ProjectScheduleBaseline).filter_by(
+            project_id=project_id, version=payload.baseline_version,
+        ).first()
+        if baseline is None:
+            raise HTTPException(404, "Schedule baseline not found")
+        if (baseline.digest != digest_of(baseline.snapshot)
+                or baseline.planned_finish.isoformat() != baseline.snapshot["planned_finish"]):
+            raise HTTPException(409, "Baseline integrity check failed.")
+    cells = CellProgress(db, project_id)
+    open_counts = dict(db.query(TaskExecutionConstraint.task_id, func.count()).join(
+        Task, Task.id == TaskExecutionConstraint.task_id,
+    ).filter(Task.project_id == project_id, TaskExecutionConstraint.status == "open").group_by(
+        TaskExecutionConstraint.task_id,
+    ).all())
+    day = datetime.now(timezone.utc).date()
+    result = calculate_forecast(
+        project, tasks, links, cells, open_counts, inputs, day, baseline,
+        project_not_before=payload.project_not_before,
+    )
+    if payload.analyze_sensitivity:
+        result["sensitivity"] = scenario_sensitivity(
+            project, tasks, links, cells, open_counts, inputs, day, baseline,
+            payload.project_not_before, result,
+        )
+    return result

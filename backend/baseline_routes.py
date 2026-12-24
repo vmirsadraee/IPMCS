@@ -14,6 +14,7 @@ from models import Project, ProjectScheduleBaseline, ProjectBaselineProgressObse
 from cell_service import CellProgress
 from progress_curve_service import curve_response, progress_inputs
 from network_service import load_network
+from variance_service import cellular_variance
 
 router = APIRouter(prefix="/api/projects/{project_id}/schedule-baselines")
 Source = Literal["recorded", "network"]
@@ -174,6 +175,14 @@ def get_progress_curve(project_id: int, version: int, db: Session = Depends(get_
         ProjectBaselineProgressObservation.observed_at, ProjectBaselineProgressObservation.id,
     ).all()
     return curve_response(baseline, cells, datetime.now(timezone.utc).date(), observations)
+
+
+@router.get("/{version}/cellular-variance")
+def get_cellular_variance(project_id: int, version: int, db: Session = Depends(get_db)):
+    """Read-only decomposition on the same frozen basis as the progress curve."""
+    begin(db)
+    baseline = require_baseline(db, project_id, version)
+    return cellular_variance(baseline, CellProgress(db, project_id), datetime.now(timezone.utc).date())
 
 
 @router.post("/{version}/progress-observations", status_code=201)

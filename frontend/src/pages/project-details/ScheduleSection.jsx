@@ -4,6 +4,8 @@ import NetworkSchedule from "./NetworkSchedule";
 import GanttSchedule from "./GanttSchedule";
 import BaselineSchedule from "./BaselineSchedule";
 import ProgressCurve from "./ProgressCurve";
+import ForecastSchedule from "./ForecastSchedule";
+import CellularVariance from "./CellularVariance";
 
 // The API owns the day calculation. Never replace a stored value with
 // a projection, and never write either value back when displaying it.
@@ -57,6 +59,12 @@ export default function ScheduleSection({
         <button type="button" aria-pressed={mode === "curve"} onClick={() => setMode("curve")}>
           {t("curveTitle")}
         </button>
+        <button type="button" aria-pressed={mode === "forecast"} onClick={() => setMode("forecast")}>
+          {t("forecastTitle")}
+        </button>
+        <button type="button" aria-pressed={mode === "variance"} onClick={() => setMode("variance")}>
+          {t("varianceTitle")}
+        </button>
       </div>
       {mode === "network" ? (
         <NetworkSchedule key={projectId} {...{t, tasks, projectId, expandedTasks, toggleTask, onChanged}} />
@@ -66,6 +74,10 @@ export default function ScheduleSection({
         <BaselineSchedule key={projectId} {...{t, projectId}} />
       ) : mode === "curve" ? (
         <ProgressCurve key={projectId} {...{t, projectId}} />
+      ) : mode === "forecast" ? (
+        <ForecastSchedule key={projectId} {...{t, projectId}} />
+      ) : mode === "variance" ? (
+        <CellularVariance key={projectId} {...{t, projectId}} />
       ) : <>
       <div className="schedule-reference">
         <strong>{t("scheduleReference")}</strong>

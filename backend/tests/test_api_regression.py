@@ -662,6 +662,19 @@ class APIRegressionTests(unittest.TestCase):
         self.assertIsNotNone(curve["baseline_today"])
         self.assertEqual(curve["actual_today"], 50)
         self.assertLessEqual(len(selects), 5, f"Unexpected per-cell curve queries: {len(selects)}")
+        with self.SessionLocal() as db:
+            db.query(self.Task).filter_by(project_id=pid).update({"progress": 0})
+            db.commit()
+        selects.clear()
+        event.listen(engine, "before_cursor_execute", count_select)
+        try:
+            forecast = self.request("POST", f"/api/projects/{pid}/schedule-forecast", {"baseline_version": 1})
+        finally:
+            event.remove(engine, "before_cursor_execute", count_select)
+        self.assertEqual(forecast["status"], "ready", forecast["issues"])
+        self.assertEqual(len(forecast["activities"]), 1011)
+        self.assertLessEqual(len(selects), 7, f"Unexpected per-cell forecast queries: {len(selects)}")
+
 
     def test_network_precedence_and_float(self):
         pid = self.request("POST", "/api/projects", {
@@ -1296,16 +1309,343 @@ class APIRegressionTests(unittest.TestCase):
         self.assertIsNone(draft["baseline_today"])
         self.assertEqual(draft["weight_issues"][0]["code"], "weights_incomplete")
         self.assertIsNone(draft["review_digest"])
+        self.assertIsNone(self.request("GET", url + "/1/cellular-variance")["summary"]["net_gap_pp"])
         self.request("PUT", f"/api/tasks/{a['id']}", {"weight": 100})
         accept(2)
         current = self.request("GET", url + "/2/progress-curve")
         self.assertIsNotNone(current["baseline_today"])
         self.assertIsNone(current["actual_today"])
         self.assertIn("quantity_unavailable", [x["code"] for x in current["actual_issues"]])
+        self.assertIsNone(self.request("GET", url + "/2/cellular-variance")["summary"]["gross_behind_pp"])
         self.request("POST", url + "/2/progress-observations", {"expected_digest": "0"*64, "note": "Test"}, 409)
         other = self.project("CURVE-OTHER")["id"]
         self.request("GET", f"/api/projects/{other}/schedule-baselines/2/progress-curve", status=404)
         self.request("GET", url + "/2/progress-observations/12345", status=404)
+
+
+    def test_cellular_variance_reconciliation_and_scope(self):
+        from datetime import datetime, timezone, timedelta
+        from calendar_service import date_from_working_day_offset
+        from models import ProjectScheduleBaseline, ProjectBaselineProgressObservation
+        today = datetime.now(timezone.utc).date()
+        start = today - timedelta(days=14)
+        day = lambda n: date_from_working_day_offset(start, n).isoformat()
+        future = (today + timedelta(days=10)).isoformat()
+        pid = self.request("POST", "/api/projects", {
+            "code": "V-ROLLUP", "name": "Variance", "start_date": start.isoformat(),
+        })["id"]
+        root = self.task(pid, "ROOT", weight=70)
+        ahead = self.task(pid, "AHEAD", weight=30, planned_start=future, duration=2, progress=50)
+        sub = self.task(pid, "SUB", parent_task_id=root["id"], weight=60)
+        a = self.task(pid, "A", parent_task_id=sub["id"], weight=50, planned_start=day(0), duration=2, progress=50)
+        b = self.task(pid, "B", parent_task_id=sub["id"], weight=50, planned_start=future, duration=2, progress=25)
+        c = self.task(pid, "C", parent_task_id=root["id"], weight=40, planned_start=day(0), duration=3, progress=75)
+        excluded = self.task(pid, "EXCLUDED", parent_task_id=sub["id"], weight=99,
+                             include_in_progress=False, planned_start=day(0), duration=1, progress=0)
+        url = f"/api/projects/{pid}/schedule-baselines"
+        review = self.request("GET", url + "/preview")
+        self.request("POST", url, {"source": "recorded", "title": "Original", "reason": "Test",
+            "expected_digest": review["digest"], "expected_latest_version": 0}, 201)
+        self.request("PUT", f"/api/tasks/{a['id']}", {"planned_start": future})
+        # Scope and weights remain frozen, despite edited current weights.
+        self.request("PUT", f"/api/tasks/{b['id']}", {"weight": 40})
+        def persisted():
+            with self.SessionLocal() as db:
+                return [[tuple(getattr(row, col.name) for col in model.__table__.columns)
+                         for row in db.query(model).order_by(model.id)]
+                        for model in (self.Task, self.Project, ProjectScheduleBaseline, ProjectBaselineProgressObservation)]
+        before = persisted()
+        get = lambda: self.request("GET", url + "/1/cellular-variance")
+        analysis = get()
+        self.assertEqual(persisted(), before)
+        s = analysis["summary"]
+        # A deficit 10.5, B surplus 5.25, C deficit 7, AHEAD surplus 15.
+        self.assertAlmostEqual(s["gross_behind_pp"], 17.5)
+        self.assertAlmostEqual(s["gross_ahead_pp"], 20.25)
+        self.assertAlmostEqual(s["net_gap_pp"], -2.75)
+        self.assertAlmostEqual(s["plan_shift_pp"], 21)
+        self.assertAlmostEqual(s["execution_gap_pp"], -23.75)
+        self.assertAlmostEqual(s["net_gap_pp"], s["plan_shift_pp"] + s["execution_gap_pp"])
+        by_id = {r["task_id"]: r for r in analysis["rows"]}
+        self.assertEqual(by_id[excluded["id"]]["weight"], 0)
+        self.assertIsNone(by_id[excluded["id"]]["net_gap_pp"])
+        self.assertIsNone(by_id[excluded["id"]]["actual_finish_slip_days"])
+        self.assertAlmostEqual(by_id[sub["id"]]["gross_behind_pp"], 10.5)
+        self.assertAlmostEqual(by_id[sub["id"]]["gross_ahead_pp"], 5.25)
+        self.assertAlmostEqual(by_id[root["id"]]["share_of_gross_behind"], 100)
+        self.assertAlmostEqual(by_id[a["id"]]["share_of_gross_behind"], 60)
+        self.assertGreater(by_id[a["id"]]["planned_finish_slip_days"], 0)
+        for group in ([r for r in analysis["rows"] if not r["composite"]],
+                      [r for r in analysis["rows"] if r["parent_task_id"] is None]):
+            for key in ("net_gap_pp", "plan_shift_pp", "execution_gap_pp", "gross_behind_pp", "gross_ahead_pp", "weight"):
+                self.assertAlmostEqual(sum(r[key] or 0 for r in group), s[key])
+        self.assertIn("frozen_weights_used", [i["code"] for i in analysis["warnings"]])
+        curve = self.request("GET", url + "/1/progress-curve")
+        for key, curve_key in (("baseline_percent","baseline_today"), ("current_percent","current_today"), ("actual_percent","actual_today")):
+            self.assertEqual(s[key], curve[curve_key])
+
+        # An invalid current interval prevents a fabricated execution split,
+        # without destroying the independent baseline-to-actual comparison.
+        self.request("PUT", f"/api/tasks/{a['id']}", {"planned_start": None, "planned_finish": None})
+        invalid = get()["summary"]
+        self.assertIsNone(invalid["plan_shift_pp"])
+        self.assertIsNone(invalid["execution_gap_pp"])
+        self.assertAlmostEqual(invalid["net_gap_pp"], -2.75)
+        self.task(pid, "NEW", weight=0, include_in_progress=False, planned_start=day(0), duration=1)
+        changed = get()
+        self.assertIsNone(changed["summary"]["net_gap_pp"])
+        self.assertIsNone(changed["summary"]["gross_behind_pp"])
+        self.assertTrue(all(r["net_gap_pp"] is None for r in changed["rows"]))
+        self.assertEqual(self.request("GET", url + "/1")["snapshot"], review["snapshot"])
+        other = self.project("VAR-OTHER")["id"]
+        self.request("GET", f"/api/projects/{other}/schedule-baselines/1/cellular-variance", status=404)
+
+    def test_variance_sensitivity_nonadditive_and_bound(self):
+        from datetime import datetime, timezone, timedelta
+        from calendar_service import date_from_working_day_offset, count_working_days
+        today = datetime.now(timezone.utc).date()
+        day = lambda n: date_from_working_day_offset(today, n)
+        floor = count_working_days(today, today)
+        pid = self.request("POST", "/api/projects", {
+            "code": "V-TIME", "name": "Parallel paths", "start_date": today.isoformat(),
+        })["id"]
+        # Two equal parallel critical paths: one shorter path alone cannot
+        # improve the project finish. A joint scenario can.
+        a = self.task(pid, "A", duration=3, weight=50)
+        b = self.task(pid, "B", duration=3, weight=50)
+        url = f"/api/projects/{pid}/schedule-forecast"
+        inputs = [{"task_id": r["id"], "remaining_days": 3} for r in (a,b)]
+        full = self.request("POST", url, {"inputs":inputs, "analyze_sensitivity":True})
+        self.assertEqual(full["forecast_finish"], day(floor+2).isoformat())
+        self.assertEqual([r["gain_calendar_days"] for r in full["sensitivity"]["rows"]], [0,0])
+        self.assertTrue(all(r["critical"] for r in full["activities"]))
+        shortened = self.request("POST", url, {"inputs":[{**r,"remaining_days":2} for r in inputs]})
+        self.assertLess(shortened["forecast_finish"], full["forecast_finish"])
+        self.assertNotIn("sensitivity", shortened)
+        # One nonparallel release bound and one day of remaining work
+        # can affect the result differently. Existing input values stay intact.
+        release = day(floor+5).isoformat()
+        payload = {"inputs":[{**inputs[0],"not_before":release}, inputs[1]],"analyze_sensitivity":True}
+        delayed = self.request("POST", url, payload)
+        by_kind = {r["kind"]:r for r in delayed["sensitivity"]["rows"] if r["task_id"]==a["id"]}
+        self.assertGreater(by_kind["release"]["gain_calendar_days"], 0)
+        self.assertGreater(by_kind["remaining"]["gain_calendar_days"], 0)
+        self.assertEqual(by_kind["release"]["to"], (today+timedelta(days=1)).isoformat())
+        self.assertEqual(self.request("POST", url, payload), delayed)
+        for i in range(21):
+            t = self.task(pid, f"Extra{i}", duration=2, include_in_progress=False)
+            inputs.append({"task_id":t["id"],"remaining_days":2})
+        bounded = self.request("POST", url, {"inputs":inputs, "analyze_sensitivity":True})
+        self.assertEqual(bounded["sensitivity"]["total_tests"], 23)
+        self.assertEqual(len(bounded["sensitivity"]["rows"]),20)
+        self.request("POST", url, {"analyze_sensitivity":"true"}, 422)
+
+    def test_forecast_scenario_cellular_release_and_read_only(self):
+        from datetime import date, datetime, timedelta, timezone
+        from calendar_service import date_from_working_day_offset, count_working_days
+        from models import ProjectScheduleBaseline, TaskExecutionConstraint
+
+        today = datetime.now(timezone.utc).date()
+        ref = today - timedelta(days=14)
+        day = lambda n: date_from_working_day_offset(ref, n).isoformat()
+        floor = count_working_days(ref, today)
+        pid = self.request("POST", "/api/projects", {
+            "code": "FCST", "name": "Forecast", "start_date": ref.isoformat(),
+        })["id"]
+        root = self.task(pid, "ROOT")
+        a = self.task(pid, "A", parent_task_id=root["id"], duration=2, planned_start=day(0),
+                      actual_start=day(0), actual_finish=day(1), status="completed", progress=100)
+        b = self.task(pid, "B", parent_task_id=root["id"], duration=5, planned_start=day(2),
+                      actual_start=day(2), progress=50)
+        c = self.task(pid, "C", parent_task_id=root["id"], duration=2, planned_start=day(7))
+        d = self.task(pid, "D", duration=1, planned_start=day(floor+1), include_in_progress=False)
+        e = self.task(pid, "E", duration=2)
+        def link(p, s, lag=0, kind="FS"):
+            return self.request("POST", "/api/task-dependencies", {
+                "predecessor_task_id": p["id"], "successor_task_id": s["id"],
+                "dependency_type": kind, "lag_days": lag,
+            })
+        link(a, b)
+        link(b, c)
+        link(root, e, 1)
+        baseline_url = f"/api/projects/{pid}/schedule-baselines"
+        review = self.request("GET", baseline_url + "/preview?source=network")
+        baseline = self.request("POST", baseline_url, {
+            "source": "network", "title": "Forecast test baseline", "reason": "Test",
+            "expected_digest": review["digest"], "expected_latest_version": 0,
+        }, 201)
+        constraint = self.request("POST", f"/api/tasks/{root['id']}/execution-constraints",
+                                  {"description": "Access must become available"}, 201)
+        url = f"/api/projects/{pid}/schedule-forecast"
+        blocked = self.request("POST", url, {"baseline_version": 1})
+        self.assertEqual(blocked["status"], "blocked")
+        self.assertIsNone(blocked["forecast_finish"])
+        self.assertEqual({i["code"] for i in blocked["issues"]}, {"remaining_required", "release_required"})
+
+        payload = {"baseline_version": 1, "inputs": [
+            {"task_id": root["id"], "not_before": day(floor+2)},
+            {"task_id": b["id"], "remaining_days": 3},
+        ]}
+        def persisted():
+            with self.SessionLocal() as db:
+                return [[tuple(getattr(row, col.name) for col in model.__table__.columns)
+                         for row in db.query(model).order_by(model.id)]
+                        for model in (self.Task, self.Project, ProjectScheduleBaseline, TaskExecutionConstraint)]
+        before = persisted()
+        result = self.request("POST", url, payload)
+        self.assertEqual(before, persisted())
+        self.assertEqual(result["status"], "ready", result)
+        rows = {r["task_id"]: r for r in result["activities"]}
+        self.assertEqual(rows[a["id"]]["forecast_finish"], day(1))
+        self.assertIsNone(rows[a["id"]]["total_float"])
+        self.assertEqual(rows[b["id"]]["forecast_start"], day(2))
+        self.assertEqual(rows[b["id"]]["work_start"], day(floor+2))
+        self.assertEqual(rows[b["id"]]["forecast_finish"], day(floor+4))
+        self.assertEqual(rows[c["id"]]["work_start"], day(floor+5))
+        self.assertEqual(rows[root["id"]]["forecast_finish"], day(floor+6))
+        self.assertEqual(rows[e["id"]]["work_start"], day(floor+8))
+        self.assertEqual(result["forecast_finish"], day(floor+9))
+        self.assertEqual(rows[d["id"]]["work_start"], day(floor+1))
+        self.assertGreater(rows[d["id"]]["total_float"], 0)
+        self.assertTrue(rows[b["id"]]["critical"])
+        self.assertEqual(result["finish_variance_days"],
+                         (date.fromisoformat(day(floor+9)) - date.fromisoformat(baseline["planned_finish"])).days)
+        self.assertIn("conditional_release", [r["code"] for r in result["warnings"]])
+        sensitivity = self.request("POST", url, {**payload, "analyze_sensitivity":True})
+        self.assertEqual(before, persisted())
+        self.assertEqual(sensitivity["forecast_finish"], result["forecast_finish"])
+        self.assertEqual(sensitivity["sensitivity"]["total_tests"], 2)
+
+        # No silent movement of fixed actuals, even if a new link conflicts.
+        link(d, b)
+        conflict = self.request("POST", url, payload)
+        self.assertIsNone(conflict["forecast_finish"])
+        self.assertIn("actual_link_conflict", [i["code"] for i in conflict["issues"]])
+        self.assertEqual(self.request("GET", baseline_url + "/1")["snapshot"], review["snapshot"])
+        # A separate project cannot inject its cell or select another project's baseline.
+        other = self.project("FCST-OTHER")["id"]
+        foreign = self.task(other, "X", duration=1)
+        self.request("POST", url, {"inputs": [{"task_id": foreign["id"], "remaining_days": 1}]}, 422)
+        self.request("POST", f"/api/projects/{other}/schedule-forecast", {"baseline_version": 1}, 404)
+        self.request("POST", url, {"inputs": [{"task_id": b["id"], "remaining_days": 0}]}, 422)
+        self.request("POST", url, {"inputs": [{"task_id": b["id"]}, {"task_id": b["id"]}]}, 422)
+        self.request("POST", url, {"data_date": day(0)}, 422)
+
+    def test_forecast_actual_validation_and_scope(self):
+        from datetime import datetime, timedelta, timezone
+        from calendar_service import date_from_working_day_offset, count_working_days
+
+        today = datetime.now(timezone.utc).date()
+        ref = today - timedelta(days=12)
+        day = lambda n: date_from_working_day_offset(ref, n).isoformat()
+        floor = count_working_days(ref, today)
+        pid = self.request("POST", "/api/projects", {"code": "FCST-DATA", "name": "Data", "start_date": ref.isoformat()})["id"]
+        task = self.task(pid, "A", duration=2, progress=50)
+        url = f"/api/projects/{pid}/schedule-forecast"
+        def forecast(inputs=None, version=None):
+            return self.request("POST", url, {"inputs": inputs or [], "baseline_version": version})
+        self.assertIn("missing_actual_start", [r["code"] for r in forecast()["issues"]])
+        friday = next(ref + timedelta(days=n) for n in range(7) if (ref + timedelta(days=n)).weekday() == 4)
+        self.request("PUT", f"/api/tasks/{task['id']}", {"actual_start": friday.isoformat()})
+        self.assertIn("actual_working_boundary", [r["code"] for r in forecast()["issues"]])
+        self.request("PUT", f"/api/tasks/{task['id']}", {"actual_start": day(floor+1)})
+        self.assertIn("future_actual", [r["code"] for r in forecast()["issues"]])
+        self.request("PUT", f"/api/tasks/{task['id']}", {"actual_start": day(0), "status": "completed", "progress": 100})
+        self.assertIn("missing_actual_finish", [r["code"] for r in forecast()["issues"]])
+        self.request("PUT", f"/api/tasks/{task['id']}", {"actual_finish": day(1)})
+        result = forecast()
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["forecast_finish"], day(1))  # never moves completed project to today
+        self.assertIsNone(result["activities"][0]["critical"])
+        self.assertIn("completed_override", [r["code"] for r in forecast([{"task_id": task["id"], "remaining_days": 1}])["issues"]])
+        base = f"/api/projects/{pid}/schedule-baselines"
+        review = self.request("GET", base + "/preview?source=network")
+        self.request("POST", base, {"source": "network", "title": "V1", "reason": "Test",
+            "expected_digest": review["digest"], "expected_latest_version": 0}, 201)
+        new = self.task(pid, "NEW", duration=2, status="on_hold")
+        self.assertIn("release_required", [r["code"] for r in forecast(version=1)["issues"]])
+        self.assertIn("release_not_future", [r["code"] for r in forecast([{"task_id": new["id"], "not_before": today.isoformat()}], 1)["issues"]])
+        result = forecast([{"task_id": new["id"], "not_before": day(floor)}], 1)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["forecast_finish"], day(floor+1))
+        self.assertIsNone(result["finish_variance_days"])
+        self.assertIn("baseline_scope_changed", [r["code"] for r in result["warnings"]])
+        self.request("PUT", f"/api/projects/{pid}", {"code": "FCST-DATA", "name": "Data", "start_date": ref.isoformat(), "status": "on_hold"})
+        release_input = [{"task_id": new["id"], "not_before": day(floor)}]
+        self.assertIn("project_release_required", [r["code"] for r in forecast(release_input)["issues"]])
+        held = self.request("POST", url, {"inputs": release_input, "project_not_before": day(floor+4)})
+        self.assertEqual(held["forecast_finish"], day(floor+5))
+        self.assertIn("project_conditional_release", [r["code"] for r in held["warnings"]])
+
+        qty = self.task(pid, "Q", duration=4, progress_type="quantity")
+        self.request("POST", "/api/task-quantities", {"task_id": qty["id"], "unit": "m3",
+            "original_quantity": 100, "planned_quantity": 100, "actual_quantity": 25})
+        self.assertIn("missing_actual_start", [r["code"] for r in forecast()["issues"]])
+        self.request("PUT", f"/api/tasks/{qty['id']}", {"actual_start": day(1)})
+        self.assertIn("remaining_required", [r["code"] for r in forecast()["issues"]])
+
+    def test_forecast_against_exhaustive_mixed_actual_networks(self):
+        from datetime import date
+        from itertools import product
+        from random import Random
+        from types import SimpleNamespace as NS
+        from calendar_service import date_from_working_day_offset, working_day_offset_from_date
+        from forecast_service import calculate_forecast
+
+        ref = date(2026, 1, 3)  # Saturday
+        day = lambda n: date_from_working_day_offset(ref, n)
+        day_index = lambda d: working_day_offset_from_date(ref, d)
+        rng = Random(3145)
+        for _ in range(100):
+            states = [rng.choice(("complete", "in_progress", "not_started")) for _ in range(3)]
+            durations = [rng.randint(1, 3) for _ in range(3)]
+            releases = [rng.randint(4, 6) for _ in range(3)]
+            inputs, tasks = {}, []
+            for i, state in enumerate(states):
+                task = NS(id=i+1, parent_task_id=None, code=str(i), name=str(i), duration=durations[i],
+                          planned_start=None, planned_finish=None,
+                          actual_start=day(0) if state != "not_started" else None,
+                          actual_finish=day(1) if state == "complete" else None,
+                          progress_type="manual", progress=100 if state == "complete" else 0,
+                          status="completed" if state == "complete" else "not_started")
+                tasks.append(task)
+                if state != "complete":
+                    inputs[i+1] = NS(remaining_days=durations[i], not_before=day(releases[i]))
+            links = []
+            for p, s in [(0,1), (0,2), (1,2)]:
+                if rng.random() < .85:
+                    links.append(NS(id=len(links)+1, predecessor_task_id=p+1,
+                                    successor_task_id=s+1, dependency_type=rng.choice(("FS","SS","FF","SF")),
+                                    lag_days=rng.randint(0, 2)))
+            cells = NS(result=lambda task: NS(progress=task.progress), quantities={})
+            result = calculate_forecast(NS(start_date=ref, status="active"), tasks, links, cells, {}, inputs, day(3))
+            options = [[0] if state == "complete" else range(releases[i], 20)
+                       for i, state in enumerate(states)]
+            solutions = []
+            for work in product(*options):
+                starts = [work[i] if state == "not_started" else 0 for i,state in enumerate(states)]
+                finishes = [2 if state == "complete" else work[i] + durations[i] for i,state in enumerate(states)]
+                if all((starts if link.dependency_type[1]=="S" else finishes)[link.successor_task_id-1] >=
+                       (starts if link.dependency_type[0]=="S" else finishes)[link.predecessor_task_id-1] + link.lag_days
+                       for link in links):
+                    solutions.append((max(finishes), work))
+            if not solutions:
+                self.assertEqual(result["status"], "blocked", result)
+                self.assertIn("actual_link_conflict", [r["code"] for r in result["issues"]])
+                continue
+            horizon = min(h for h, work in solutions)
+            optimum = [w for h,w in solutions if h == horizon]
+            self.assertEqual(result["status"], "ready", result)
+            self.assertEqual(day_index(result["forecast_finish"]), horizon-1)
+            for i, row in enumerate(result["activities"]):
+                if states[i] == "complete":
+                    self.assertIsNone(row["total_float"])
+                else:
+                    earliest = min(w[i] for w in optimum)
+                    latest = max(w[i] for w in optimum)
+                    self.assertEqual(day_index(row["work_start"]), earliest)
+                    self.assertEqual(row["total_float"], latest-earliest)
+
 
 
 if __name__ == "__main__":

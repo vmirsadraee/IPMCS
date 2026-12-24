@@ -1,6 +1,6 @@
 # IPMCS --- Development Status & Handoff
 
-**Last updated:** 2026-12-23\
+**Last updated:** 2026-12-24\
 **Project root:** `/mnt/c/react/ipmcs`\
 **Git branch:** `main`\
 **Remote status:** `main` tracks `origin/main`
@@ -41,6 +41,150 @@ functionally verified.
 - Manual planned finish remains available when either input
   is missing.
 - Backend remains the authoritative calculation source.
+
+### Cellular variance analysis and scenario sensitivity --- 2026-12-24
+
+Built on the installed and functionally verified Forecast milestone. No
+new schema, migration, dependency or persisted scenario is required.
+
+- New `Schedule / Variance analysis` and read-only
+  `GET /api/projects/{id}/schedule-baselines/{version}/cellular-variance`
+  use the same frozen weights, working-day linear loading and live
+  physical observations as the Progress curve. A positive deficit
+  means behind. Leaf contribution is effective project weight times
+  (baseline percent minus actual percent) / 100, expressed in project
+  percentage points. Plan shift (baseline minus recorded plan) and
+  execution gap (recorded plan minus actual) reconcile to the net
+  deficit. Gross deficit and gross surplus are summed separately so an
+  ahead leaf cannot conceal gross deficits in its parent. Share is
+  gross deficit divided by total project gross deficit, not net deficit;
+  it is undefined when gross deficit is zero.
+- Leaf contributions are rolled up once to each ancestor without
+  double counting. View one sibling group, drill down, or rank all
+  execution leaves; do not add a parent to its descendants. Original
+  precision is retained in computation; displayed rounding can differ
+  slightly. Excluded/zero-weight cells remain in date diagnostics, but
+  do not contribute physical progress. Current weight/inclusion changes
+  use frozen weights, and current scope/method/quantity problems retain
+  existing Progress curve comparability warnings. An invalid current
+  plan suppresses the split, not an independently valid baseline
+  versus actual result.
+- Recorded and forecast finish slips are signed calendar days compared
+  with the frozen finish. They cannot be added across cells or treated
+  as causal contribution to project delay. Actual finish slips require
+  a valid completed recorded interval with finish no later than today.
+- In Forecast, `Analyze time sensitivity` optionally reruns the same
+  solver against one changed explicit assumption at a time: an entered
+  remaining duration shortened by one working day (minimum one), or
+  an entered release hypothetically moved to tomorrow (calendar floor
+  still applies). Other inputs, links, actuals and holds are unchanged.
+  Project release is also eligible. The gain is original forecast
+  finish minus alternative finish in calendar days; positive = earlier.
+  These are conditional marginal changes, NOT allocations that can be
+  added up or proof of root cause. At most 20 eligible assumptions are
+  tested (task-ID order, project release last); truncation is disclosed.
+  The same coherent read transaction loads data once. No alternative
+  is persisted. An invalid forecast does not produce sensitivity.
+- The demo reservoir `DEMO-RESERVOIR-01` was installed locally by the
+  user as project 7 with 43 cells, 30 execution leaves and 30 links.
+  Forecast confirmed by the user's screenshot: baseline finish
+  2027-04-10, recorded finish 2027-04-14, forecast 2027-04-20 with 16
+  critical remaining leaves. The same synthetic demo on isolated test
+  DB at 2026-12-24 UTC gives 34.23% baseline, 30.51% current and
+  29.77% actual. Net deficit 4.455 pp, plan shift 3.7125 pp, execution
+  gap 0.7425 pp; all gross deficit comes from leaf 02.2.1 (floor rebar).
+  Reducing its entered remaining duration 6 to 5 working days alone
+  leaves finish unchanged. Moving cell 03.1 wall release estimate from
+  2027-01-17 to 2026-12-25 (effective next working day 2026-12-26)
+  gives 2027-04-17, a conditional gain of 3 calendar days.
+- Verified on isolated databases: 27 backend regression groups passed,
+  including multilevel reconciliation, mixed deficits/surpluses,
+  frozen weights, unavailable comparisons, parallel critical paths,
+  bounded sensitivity, and read-only checks. Demo DB checksum remained
+  identical. Eight frontend model tests and production build passed;
+  lint reported only the six prior warnings. Full browser smoke was
+  attempted but the Chromium executable was unavailable in this
+  environment; user-local UI verification is pending.
+
+### Execution-driven cellular schedule forecast --- 2026-12-24
+
+The new Schedule / Forecast mode is a read-only scenario on pushed
+commit `5ea5ec2`. It predicts the earliest feasible completion of the
+**remaining** network using the live hierarchy, actual dates, explicit
+remaining durations and assumed release dates. The existing recorded
+schedule, CPM preview, baseline and progress history are independent.
+
+- Data date is the current UTC calendar date; future work is scheduled
+  no earlier than the first working day after it, or project day zero
+  for a future project. Unstarted cells also respect their recorded
+  planned start, if present. A release date is a calendar lower bound;
+  if it is non-working, the next working day is used. Friday remains
+  non-working. There is no historical as-of forecast from live records.
+- Completed leaves have fixed actual start/finish and no remaining
+  work or float. Started but unfinished leaves keep their actual
+  start and require a positive explicit estimate of remaining working
+  days. Unstarted leaves default to the planned duration or valid
+  date-span duration; a scenario estimate may override that. A physical
+  percent, including quantity-based progress or 100% without a finish,
+  is not converted into duration or an invented actual date. Missing
+  or future actuals, reversed/malformed dates, progress without a
+  start, or completed status without an actual finish block the
+  calculation. Actual dates must be working days on or after the
+  project reference in the current simple calendar; atypical actual
+  working days require a later calendar enhancement, not silent shifts.
+- Project/cell on-hold status or unfinished cells with open execution
+  constraints require an assumed future release date on that project/
+  cell. An optional release may be entered even without a hold.
+  Composite/project release bounds apply to all descendant remaining
+  work, never to historical dates. Assumptions are explicitly shown
+  as conditional warnings; the actual constraint status is unchanged.
+- Retained-logic FS, SS, FF and SF with nonnegative working-day lag
+  use fixed actual events, future work variables and exclusive finish
+  events, with entry/exit gates for composite FS. FF/SF may delay a
+  future finish by moving the remaining-work block; no discontinuous
+  resource-leveling or multiple work blocks are simulated. A link
+  inconsistent with an actual boundary blocks the result rather
+  than rescheduling history. The same expanded structural cycle and
+  summary-link validation as CPM applies. Completed projects retain
+  their final actual finish even if earlier than today.
+- The forward/backward pass gives forecast finish, remaining work
+  start/resume and remaining-network total float for each execution
+  leaf, with zero float identifying a critical remaining activity.
+  Composite date envelopes and contains-critical flags roll up
+  hierarchically. Summary cells have no independent remaining duration
+  or float. Zero-weight and progress-excluded execution cells still
+  participate in schedule calculations.
+- The selected baseline is optional; the project-level finish variance
+  is signed absolute calendar days (positive = later). WBS ID/parent
+  scope changes suppress the baseline variance, not the forecast.
+  A changed project reference is warned. Neither baseline nor current
+  recorded dates are silently updated.
+- `POST /api/projects/{id}/schedule-forecast` carries a bounded list of
+  validated scenario inputs and optional baseline version. It holds a
+  coherent SQLite read snapshot and does not commit any change.
+  There is no new table, migration, dependency or automatic forecast
+  history. Scenario inputs are temporary client state; changing
+  them invalidates the displayed result until recalculation.
+  Reset clears estimates; leaving the mode loses them.
+- No automatic productivity-rate prediction, probabilistic completion,
+  historical data-date reconstruction, resource leveling, custom
+  calendars/negative lags, persistent forecast approval or Gantt forecast
+  overlay is implemented yet.
+
+| Check | Result |
+|---|---|
+| Backend API regression | 25 groups passed (three new forecast groups) |
+| Numerical verification | 100 randomized mixed-actual networks compared with exhaustive feasible schedules for finish and remaining float |
+| Cellular scale | 1,011-cell forecast, at most seven SELECT queries |
+| Frontend model tests | Existing eight groups passed |
+| Frontend production build | Passed (51 modules) |
+| Frontend lint | Six pre-existing warnings, zero errors |
+| Chromium smoke test | Required inputs, release scenarios, recalculation/reset, critical filter, baseline comparison, no writes, and Persian narrow-screen layout |
+
+Backend and browser checks used temporary, isolated SQLite databases.
+User-local Forecast functional review on the demo project is confirmed
+by screenshot; commit and push of this milestone are not yet confirmed. The prior progress-observation migration is already complete;
+this patch does not change the database schema.
 
 ### Cellular physical-progress curves and Gantt baseline overlay --- 2026-12-23
 
@@ -103,10 +247,12 @@ of actual observations for each selected baseline version.
 | Chromium smoke test | Review and record actual, correction history, recorded/CPM Gantt overlay, relative-axis hiding, changed-scope protection, Persian mobile chart |
 
 The backend/API tests use temporary SQLite databases. Targeted browser
-and migration tests were run independently. User-local backup, migration,
-functional review, commit and push of this new milestone remain pending.
+and migration tests were run independently. The user subsequently reported
+successful backup, migration, all 22 backend and eight frontend tests,
+production build, and commit/push `5ea5ec2`. The 14 changed-file blob SHAs
+were verified against the committed GitHub version.
 
-Current scope: explicit project-level curves only; no historical
+Scope at this milestone: explicit project-level curves only; no historical
 backdating, automatic capture, custom time-phased loading, execution-
 driven forecast, frozen quantity targets, or resource/cost leveling.
 
@@ -595,11 +741,13 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-GitHub commit `d487466` (Implement versioned cellular schedule baselines
-and variance analysis) is the confirmed pushed checkpoint. The new
-progress-curve and Gantt-overlay patch is based on this committed source.
-Check local HEAD, apply --check, back up SQLite, and migrate before
-running the new version. This milestone is not yet committed or pushed.
+GitHub commit `5ea5ec2` (Implement cellular physical progress curves
+and Gantt baseline overlay) is the confirmed pushed checkpoint. The
+read-only execution forecast patch is based on the verified committed
+source and has been installed and reviewed locally by the user. The
+cellular-variance patch is incremental AFTER Forecast. Check local HEAD
+and apply --check before applying. No database migration is required.
+Commit and push of Forecast or variance are not yet confirmed.
 
 ### Git safety rules
 
@@ -640,10 +788,12 @@ The Schedule tab includes a read-only recorded hierarchical plan,
 a separate CPM network projection with explicit relationship controls,
 an interactive read-only Gantt over either data source, and versioned
 local schedule acceptance/comparison, and baseline-weighted physical progress
-curves with explicit actual observations.
+curves with explicit actual observations, and a distinct read-only
+remaining-network execution forecast.
 Composite dates and duration are derived in the backend. Legacy summary
 schedules are preserved separately; network results do not overwrite
-recorded dates. It is not a complete baseline/forecast management interface.
+recorded dates. Forecast scenarios are temporary; this is not yet a full forecast versioning
+or resource management interface.
 
 The page is now a coordinator for shared project data, navigation,
 selection, expansion state and refresh callbacks. Related UI is grouped
@@ -658,6 +808,7 @@ in `frontend/src/pages/project-details/`:
 - `ganttModel.js`: pure temporal projection, interval geometry and link layout, tested by `frontend/tests/gantt-model.test.js`.
 - `BaselineSchedule.jsx` and `BaselineSchedule.css`: version history, review/acceptance, and hierarchical variance table.
 - `ProgressCurve.jsx` and `ProgressCurve.css`: planned/actual curve, cell contribution review and observation capture/history.
+- `ForecastSchedule.jsx` and `ForecastSchedule.css`: temporary scenario inputs, diagnostics and cellular forecast results.
 - `utils.js`: shared translation, progress and schedule-display helpers.
 
 `ProjectDetails.css` contains the new table and active-tab styles.
@@ -683,6 +834,7 @@ about 800 nonblank lines, to keep closely related WBS behavior together.
 - `baseline_service.py`: pure candidate construction, frozen cellular scope and variance comparison.
 - `baseline_routes.py`: consistent review/read, serialized acceptance, version history, physical-progress observation capture and integrity checks.
 - `progress_curve_service.py`: frozen hierarchical weights, working-day progress functions, and actual observation inputs.
+- `forecast_service.py`: fixed actual events, remaining-work variables, conditional release bounds, and retained-logic future-network analysis.
 - `database.py`: existing engine and session factory, plus the shared
   `get_db` dependency; `main.get_db` remains available for test overrides.
 
@@ -763,14 +915,14 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Apply and locally verify the progress-curve patch, with a SQLite backup
-and Alembic upgrade, then review, commit and push. A potential next
-objective is execution-driven schedule forecasting from a defined
-data date and actual/remaining-duration semantics. Alternatively,
-develop explicit time-phased physical-progress loading profiles and
-frozen quantity targets. Agree on the next focused milestone before
-changing implementation. Never silently replace the accepted baseline,
-overwrite current dates or conflate physical progress with elapsed time.
+Locally verify the incremental cellular-variance patch on the demo
+reservoir, then review, commit and push Forecast and variance if not
+already committed. Possible next milestones are persistence/versioning of
+reviewed forecasts, measured production-rate support for remaining-work
+estimates, and time-phased physical progress profiles/frozen quantity
+targets. Agree on the next focused milestone before adding tables or
+new workflow assumptions. Never silently replace the accepted baseline,
+overwrite actual dates or conflate physical percent with elapsed time.
 
 Future objectives should be selected one at a time. Public holidays,
 custom calendars, negative lag, zero-duration milestones and resource

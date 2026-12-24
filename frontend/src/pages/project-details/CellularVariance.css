@@ -1,0 +1,27 @@
+.project-details-page .cellular-variance { min-width: 0; }
+.project-details-page .variance-behind { color: #b42318 !important; }
+.project-details-page .variance-ahead { color: #16794f !important; }
+.project-details-page .variance-decomposition { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; padding: 14px; background: #f8fafc; border: 1px solid #dbe3eb; border-radius: 8px; }
+.project-details-page .variance-decomposition > div { flex: 1 1 140px; min-width: 0; display: grid; gap: 6px; }
+.project-details-page .variance-decomposition small { color: #475569; font-size: 12px; }
+.project-details-page .variance-decomposition strong { font-size: 20px; }
+.project-details-page .variance-decomposition > span { color: #64748b; font-weight: 600; }
+.project-details-page .variance-filters label { flex: 1 1 160px; max-width: 280px; }
+.project-details-page .variance-breadcrumb { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; font-size: 13px; }
+.project-details-page .variance-breadcrumb button, .project-details-page .variance-name button { border: 0; background: transparent; padding: 5px 0; color: #1d4ed8; font: inherit; font-weight: 600; cursor: pointer; text-align: start; }
+.project-details-page .variance-breadcrumb button:disabled { color: #64748b; cursor: default; }
+.project-details-page .variance-name { white-space: normal; overflow-wrap: anywhere; min-width: 215px; text-align: start; }
+.project-details-page .variance-name small { display: block; color: #64748b; font-weight: 400; }
+.project-details-page .variance-scroll { max-height: 580px; }
+.project-details-page .variance-table { min-width: 1530px; }
+.project-details-page .variance-table th { white-space: normal; min-width: 84px; }
+.project-details-page .variance-table td progress { display: block; width: 65px; height: 6px; margin: 5px auto 0; accent-color: #b42318; }
+.project-details-page .variance-scroll > p { padding: 12px; }
+.project-details-page .variance-sensitivity { margin: 16px 0; }
+.project-details-page .variance-sensitivity h3 { font-size: 15px; margin: 10px 0; }
+.project-details-page .variance-sensitivity table { min-width: 670px; }
+.project-details-page .variance-sensitivity th:first-child { white-space: normal; min-width: 170px; }
+@media (max-width: 700px) {
+  .project-details-page .variance-table tr > :first-child { width: 170px; min-width: 170px; max-width: 170px; }
+  .project-details-page .variance-name { min-width: 0; }
+}

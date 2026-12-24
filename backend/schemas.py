@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # =========================================
@@ -572,3 +572,21 @@ class TaskExecutionReportHistoryResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+# =========================================
+# Non-persistent execution forecast
+# =========================================
+
+class ForecastInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    task_id: int = Field(gt=0, strict=True)
+    remaining_days: int | None = Field(default=None, ge=1, le=365000, strict=True)
+    not_before: date | None = None
+
+
+class ForecastRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    baseline_version: int | None = Field(default=None, gt=0, strict=True)
+    project_not_before: date | None = None
+    inputs: list[ForecastInput] = Field(default_factory=list, max_length=20000)
+    analyze_sensitivity: bool = Field(default=False, strict=True)
