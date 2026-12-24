@@ -61,6 +61,153 @@ class APIRegressionTests(unittest.TestCase):
             "project_id": project_id, "code": code, "name": code, **fields,
         })
 
+    def test_resource_cost_lifecycle_and_cell_rollup(self):
+        from datetime import datetime, timedelta, timezone
+        from models import TaskResourceUsage
+        today = datetime.now(timezone.utc).date()
+        pid = self.project("RC-ROLLUP")["id"]
+        root = self.task(pid, "ROOT", weight=100)
+        sub = self.task(pid, "SUB", parent_task_id=root["id"], weight=100)
+        a = self.task(pid, "A", parent_task_id=sub["id"], weight=100, progress=40)
+        b = self.task(pid, "B", parent_task_id=sub["id"], weight=0, include_in_progress=False)
+        url = f"/api/projects/{pid}/resources"
+        self.assertIsNone(self.request("GET", url)["currency"])
+        catalog = {"code":"STEEL", "name":"Steel", "category":"material", "unit":"t"}
+        self.request("POST", url+"/catalog", catalog,409)
+        self.request("PUT", url+"/settings", {"currency":"IRR"})
+        r = self.request("POST", url+"/catalog", catalog,201)
+        self.request("POST", url+"/catalog", catalog,409)
+        labor = self.request("POST", url+"/catalog", {"code":"LAB","name":"Labor","category":"labor","unit":"h"},201)
+        def alloc(task, rid, q, rate, status=201):
+            return self.request("POST", url+"/plans", {"task_id":task["id"],"resource_id":rid,
+                "quantity":q,"rate":rate},status)
+        alloc(root, r["id"], "1", "3",409)
+        pa=alloc(a,r["id"],"60","340000000")["id"]
+        pb=alloc(b,labor["id"],"100","500000")["id"]
+        alloc(a,r["id"],"60","340000000",409)
+        self.request("PUT",url+"/settings",{"currency":"EUR"},409)
+        self.request("PUT",url+f"/catalog/{r['id']}",{**catalog,"unit":"kg"},409)
+        self.request("PUT",url+f"/catalog/{r['id']}",{**catalog,"name":"Steel revised label"})
+        self.request("DELETE",url+f"/catalog/{r['id']}",status=409)
+        def book(plan_id, ref, q, rate, status=201, day=today):
+            return self.request("POST",url+f"/plans/{plan_id}/usage",{"usage_date":day.isoformat(),
+                "reference":ref,"quantity":q,"rate":rate},status)
+        actual=book(pa,"INV-1","24","350000000")
+        book(pa,"INV-1","24","350000000",409)
+        book(pb,"HOURS","40","520000")
+        book(pa,"future","1","1",422,today+timedelta(days=1))
+        book(pa,"zero","0","1",422)
+        book(pa,"fraction","0.0001","1",422)
+        book(pa,"float",1.01,"1",422)
+        self.request("PUT",f"/api/tasks/{b['id']}",{"progress_type":"weighted"},409)
+        self.request("POST","/api/tasks",{"project_id":pid,"parent_task_id":b["id"],"code":"CHILD","name":"Child"},409)
+        self.request("DELETE",f"/api/projects/{pid}",status=409)
+        data = self.request("GET",url)
+        self.assertEqual(data["summary"],{"planned_cost":"20450000000.00","actual_cost":"8420800000.00",
+            "cost_gap":"-12029200000.00","leaf_count":2,"assigned_leaf_count":2,"recorded_leaf_count":2})
+        w = {r["task_id"]:r for r in data["cells"]}
+        self.assertEqual(w[root["id"]]["planned_cost"],data["summary"]["planned_cost"])
+        self.assertEqual(w[sub["id"]]["actual_cost"],data["summary"]["actual_cost"])
+        self.assertEqual(w[b["id"]]["actual_cost"],"20800000.00")  # excluded physical leaf still contributes cost
+        self.assertEqual(self.request("GET", f"/api/projects/{pid}/progress")["progress"],40)
+        # Plan revision does not affect posted actual rate, amount or history.
+        self.request("PUT",url+f"/plans/{pa}",{"quantity":"70","rate":"330000000"})
+        self.assertEqual(self.request("GET",url)["summary"]["actual_cost"],"8420800000.00")
+        self.request("POST",url+f"/usage/{actual['id']}/void",{"reason":"Correction"})
+        self.request("POST",url+f"/usage/{actual['id']}/void",{"reason":"Duplicate"},409)
+        revised=book(pa,"INV-1-CORR","23","350000000")
+        self.assertEqual(revised["cost"],"8050000000.00")
+        self.request("DELETE",url+f"/plans/{pa}",status=409)
+        snap=self.request("GET",url)
+        self.assertEqual(snap["summary"]["actual_cost"],"8070800000.00")
+        self.assertEqual(snap["summary"]["planned_cost"],"23150000000.00")
+        self.assertEqual(sum(r["usage_count"] for r in snap["plans"]),3)
+        history=self.request("GET",url+f"/plans/{pa}/usage?limit=1")
+        self.assertEqual(history["total"],2)
+        self.assertEqual(len(history["rows"]),1)
+        full_history=self.request("GET",url+f"/plans/{pa}/usage")
+        voided=next(u for u in full_history["rows"] if u["id"]==actual["id"])
+        self.assertEqual(voided["cost"],"8400000000.00")
+        self.assertEqual(voided["void_reason"],"Correction")
+        with self.SessionLocal() as db:
+            prior=db.query(TaskResourceUsage).filter_by(id=actual["id"]).one()
+            self.assertEqual(prior.quantity_milli,24000)
+        self.assertEqual(self.request("GET",url),snap)
+
+    def test_resource_scope_exact_amounts_and_unused_cleanup(self):
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        from resource_routes import cost_cents
+        self.assertEqual(cost_cents(1,500),1)  # 0.001 x 5.00 = 0.005 → 0.01
+        self.assertEqual(cost_cents(1,499),0)
+        pid=self.project("RC-PRECISION")["id"]
+        other=self.project("RC-OTHER")["id"]
+        a=self.task(pid,"A",weight=40)
+        b=self.task(other,"B")
+        url=f"/api/projects/{pid}/resources"
+        foreign=f"/api/projects/{other}/resources"
+        for u in (url,foreign):self.request("PUT",u+"/settings",{"currency":"IRR"})
+        cat={"code":"X","name":"Precision record","category":"equipment","unit":"h"}
+        ra=self.request("POST",url+"/catalog",cat,201)
+        rb=self.request("POST",foreign+"/catalog",cat,201)
+        payload={"task_id":a["id"],"resource_id":ra["id"],"quantity":"123456789012.345","rate":"12345678901.23"}
+        self.request("POST",url+"/plans",{**payload,"task_id":b["id"]},404)
+        self.request("POST",url+"/plans",{**payload,"resource_id":rb["id"]},404)
+        self.request("POST",url+"/plans",{**payload,"quantity":"1000000000000"},422)
+        self.request("POST",url+"/plans",{**payload,"rate":"0.001"},422)
+        self.request("POST",url+"/plans",{**payload,"rate":True},422)
+        self.request("POST",url+"/plans",{**payload,"quantity":"NaN"},422)
+        plan=self.request("POST",url+"/plans",payload,201)
+        expect=(Decimal(payload["quantity"])*Decimal(payload["rate"])).quantize(Decimal("0.01"))
+        data=self.request("GET",url)
+        self.assertEqual(data["summary"]["planned_cost"],format(expect,"f"))
+        self.assertEqual(data["summary"]["assigned_leaf_count"],1)
+        self.assertIsNone(self.request("GET",f"/api/projects/{pid}/progress")["progress"]) # draft weights don't block cost
+        self.request("PUT",foreign+f"/plans/{plan['id']}",{"quantity":"1","rate":"1"},404)
+        self.request("GET",foreign+f"/plans/{plan['id']}/usage",status=404)
+        self.request("GET",url+f"/plans/{plan['id']}/usage?limit=201",status=422)
+        self.request("DELETE",foreign+f"/catalog/{ra['id']}",status=404)
+        booked=self.request("POST",url+f"/plans/{plan['id']}/usage",{"usage_date":datetime.now(timezone.utc).date().isoformat(),
+            "reference":"EXACT","quantity":"0.001","rate":"5"},201)
+        self.assertEqual(booked["cost"],"0.01")
+        self.request("POST",foreign+f"/usage/{booked['id']}/void",{"reason":"Foreign"},404)
+        self.assertEqual(self.request("GET",foreign)["summary"]["actual_cost"],"0.00")
+        # An unused allocation can be removed and its catalog record corrected/deleted.
+        q=self.request("POST",foreign+"/plans",{"task_id":b["id"],"resource_id":rb["id"],"quantity":"0","rate":"0"},201)
+        self.request("DELETE",foreign+f"/plans/{q['id']}")
+        self.request("DELETE",foreign+f"/catalog/{rb['id']}")
+        self.request("PUT",foreign+"/settings",{"currency":"EUR"})
+        self.request("DELETE",f"/api/projects/{other}")
+        self.request("GET",foreign,status=404)
+
+    def test_resource_assignment_and_hierarchy_serialized(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        pid=self.project("RC-RACE")["id"]
+        leaf=self.task(pid,"LEAF")
+        url=f"/api/projects/{pid}/resources"
+        self.request("PUT",url+"/settings",{"currency":"IRR"})
+        r=self.request("POST",url+"/catalog",{"code":"LAB","name":"Labor","category":"labor","unit":"h"},201)
+        barrier=Barrier(2)
+        def allocate():
+            barrier.wait()
+            return self.client.post(url+"/plans",json={"task_id":leaf["id"],"resource_id":r["id"],"quantity":"10","rate":"1"}).status_code
+        def child():
+            barrier.wait()
+            return self.client.post("/api/tasks",json={"project_id":pid,"parent_task_id":leaf["id"],"code":"CHILD","name":"Child"}).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs=[pool.submit(allocate),pool.submit(child)]
+            codes=[job.result() for job in jobs]
+        self.assertEqual(codes.count(409),1,codes)
+        self.assertEqual(sum(code in (200,201) for code in codes),1,codes)
+        result=self.request("GET",url)
+        if codes[0]==201:
+            self.assertEqual(result["summary"]["assigned_leaf_count"],1)
+            self.assertEqual(result["summary"]["leaf_count"],1)
+        else:
+            self.assertEqual(result["summary"]["assigned_leaf_count"],0)
+            self.assertEqual(result["summary"]["leaf_count"],1)
+
     def test_calendar(self):
         project = self.project("CAL")
         task = self.task(project["id"], "T01", planned_start="2026-12-17", duration=3)

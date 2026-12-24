@@ -1,0 +1,26 @@
+.project-details-page .resource-cost-section { min-width: 0; color: #334155; font-size: 13px; }
+.project-details-page .resource-cost-section h3 { font-size: 15px; color: #1e293b; margin: 20px 0 7px; }
+.project-details-page .resource-controls, .project-details-page .resource-form fieldset { display:flex; flex-wrap:wrap; gap:9px; align-items:flex-end; padding:0; border:0; min-width:0; margin:10px 0; }
+.project-details-page .resource-form fieldset { padding:12px; background:#f8fafc; border:1px solid #dbe3eb; border-radius:8px; }
+.project-details-page .resource-controls label, .project-details-page .resource-form label { display:grid; gap:5px; font-size:12px; font-weight:600; min-width:0; flex:1 1 135px; max-width:320px; }
+.project-details-page .resource-controls label { flex:0 1 360px; }
+.project-details-page .resource-currency input { max-width:100px; }
+.project-details-page .resource-cost-section input, .project-details-page .resource-cost-section select { width:100%; min-width:0; box-sizing:border-box; padding:8px; background:#fff; border:1px solid #cbd5e1; border-radius:6px; font:inherit; color:#334155; }
+.project-details-page .resource-cost-section button { padding:8px 11px; border:1px solid #cbd5e1; border-radius:6px; color:#334155; background:#f1f5f9; font:inherit; font-weight:600; cursor:pointer; }
+.project-details-page .resource-cost-section .resource-primary { background:#2563eb; color:#fff; border-color:#2563eb; }
+.project-details-page .resource-cost-section button:disabled, .project-details-page .resource-cost-section fieldset:disabled { opacity:.5; cursor:not-allowed; }
+.project-details-page .resource-table-scroll { max-width:100%; max-height:460px; overflow:auto; border:1px solid #dbe3eb; border-radius:8px; }
+.project-details-page .resource-table { width:100%; min-width:650px; border-collapse:separate; border-spacing:0; font-variant-numeric:tabular-nums; }
+.project-details-page .resource-table th, .project-details-page .resource-table td { text-align:start; padding:9px 10px; border-bottom:1px solid #e2e8f0; overflow-wrap:anywhere; }
+.project-details-page .resource-table th { position:sticky; top:0; background:#eaf0f6; z-index:1; font-size:12px; }
+.project-details-page .resource-table tr:nth-child(even) td { background:#f8fafc; }
+.project-details-page .resource-table td bdi { white-space:nowrap; }
+.project-details-page .resource-actions { display:flex; flex-wrap:wrap; gap:5px; }
+.project-details-page .resource-table .resource-link { padding:0; border:0; background:transparent; color:#1d4ed8; text-align:start; }
+.project-details-page .resource-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px; margin:10px 0; }
+.project-details-page .resource-metrics > div { background:#f8fafc; border:1px solid #dbe3eb; border-radius:8px; padding:12px; display:grid; gap:6px; overflow-wrap:anywhere; }
+.project-details-page .resource-metrics small { color:#475569; }
+.project-details-page .resource-metrics strong { font-size:18px; color:#1e293b; }
+.project-details-page .resource-warning, .project-details-page .resource-success { padding:9px 12px; border:1px solid #f1d3a9; border-radius:6px; color:#92400e; background:#fffbeb; }
+.project-details-page .resource-success { color:#166534; border-color:#a7f3d0; background:#ecfdf5; }
+.project-details-page .resource-voided { color:#92400e; }

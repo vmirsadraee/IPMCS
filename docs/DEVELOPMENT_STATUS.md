@@ -42,6 +42,82 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
+### Cellular resource and consumption-cost foundation --- 2026-12-24
+
+Built on confirmed clean, pushed checkpoint `bedb7d4`. Priority agreed
+with user: verify the existing engineering core, develop resources and
+costs next, then focus on display and ease of use. No extra decision
+support module or broad UI redesign in this milestone.
+
+- Project-level catalog: resource code, name, category (labor, equipment,
+  material, subcontract or other direct cost), and measurement unit.
+  Explicit three-letter project cost currency, fixed once allocations
+  exist. No exchange-rate conversion. Catalog code/unit/category become
+  fixed when assigned; label corrections remain permitted.
+- One editable current total quantity and unit-rate plan per
+  resource/execution leaf. Summary cells and weighted placeholders
+  cannot receive direct allocations. Different resources and units
+  are never added into one quantity total. Costs roll up independently
+  of physical progress weights, including progress-excluded cells.
+  Coverage counts distinguish allocated leaves and recorded usage
+  leaves; an unallocated cell is not assumed to be free.
+- Actual consumption entries record a date (not in the future in UTC),
+  reference unique within the allocation, quantity, independent actual
+  unit rate and optional note. No physical progress or task dates are
+  written. Correction voids the existing entry with a timestamp and
+  mandatory reason; original values remain available and a replacement
+  can use a new reference. Active entries alone contribute actual cost.
+  A plan with any usage history cannot be deleted. Unused allocations
+  and resources can be removed. Projects with resource records cannot
+  be deleted through the ordinary deletion endpoint.
+- Exact arithmetic uses quantity scaled by 1000 and currency amounts
+  and unit rates scaled by 100, persisted as bounded integers. Each
+  planned/actual line amount is rounded half-up to 0.01; rollups sum
+  these exact integers in Python and return decimal strings to avoid JS
+  floating-point corruption on large rial amounts. Inputs accept exact
+  integer or decimal-string values, not JSON float literals. No mixed
+  currency values, negative quantities/rates or future actual entries.
+- `GET /api/projects/{id}/resources` uses a coherent read transaction,
+  bounded query count and streams scalar history fields for exact
+  aggregation. Actual detail is requested only for the selected
+  allocation with paginated `GET .../plans/{id}/usage` (50 by default,
+  max 200). Writes are serialized with leaf-to-composite checks via
+  SQLite BEGIN IMMEDIATE. Existing execution-history transition
+  protections now include resource allocations.
+- Resources and Costs tabs share a single compact component; users may
+  enter catalog, leaf plans and usage, inspect resource totals and drill
+  through hierarchical costs. Actual minus full current plan is NOT a
+  time-phased cost variance, a savings figure, earned value, payment,
+  commitment or approved cost baseline. No period loading, capacity
+  leveling, purchase ledger, cost baseline, EVM or accounting integration
+  yet. Current resource plans remain editable and no actual cost is
+  silently inferred from physical progress.
+- Additive migration `ab41c72f0e29` creates four tables; existing tables
+  are unchanged. Stop the backend, back up using SQLite backup, apply
+  upgrade, then optionally run standalone demo seeder. Downgrade checks
+  all four tables first and refuses destructive data loss.
+
+Validation in isolated DBs:
+- All 30 API regression groups passed (27 previous plus three covering
+  resource lifecycle, hierarchical rollup, excluded leaves, exact
+  large-number amounts, scope/duplicates/currency, corrections,
+  bounded pagination, and concurrent allocation vs hierarchy change).
+- Migration from the prior demo database succeeded. All existing rows
+  in 13 original tables compared equal in both directions. SQLite
+  integrity and FK checks passed. Downgrade with resource data refused
+  safely. A second demo seed was a no-op.
+- Synthetic DEMO-RESERVOIR-01 resource seed: IRR, 7 resource types,
+  11 allocations on 9 of 30 leaves, 6 usage records on 4 leaves.
+  Partial allocated plan 87,111,000,000 IRR; recorded actual
+  13,869,200,000 IRR. Floor rebar 60 t planned / 24 t recorded,
+  20,400,000,000 IRR planned / 8,400,000,000 IRR actual.
+  Prior demo progress remains 34.23% baseline, 30.51% current, 29.77%
+  actual at data date 2026-12-24 UTC. These are synthetic data, not
+  whole-project estimates or real costs.
+- Eight frontend tests, production build and lint (six existing warnings,
+  no new ones) passed. Browser runtime unavailable locally; user-local
+  UI check still required.
+
 ### Cellular variance analysis and scenario sensitivity --- 2026-12-24
 
 Built on the installed and functionally verified Forecast milestone. No
@@ -182,8 +258,8 @@ schedule, CPM preview, baseline and progress history are independent.
 | Chromium smoke test | Required inputs, release scenarios, recalculation/reset, critical filter, baseline comparison, no writes, and Persian narrow-screen layout |
 
 Backend and browser checks used temporary, isolated SQLite databases.
-User-local Forecast functional review on the demo project is confirmed
-by screenshot; commit and push of this milestone are not yet confirmed. The prior progress-observation migration is already complete;
+User-local Forecast and variance functional review on the demo project
+are confirmed by screenshots and pushed checkpoint bedb7d4. The prior progress-observation migration is already complete;
 this patch does not change the database schema.
 
 ### Cellular physical-progress curves and Gantt baseline overlay --- 2026-12-23
@@ -741,13 +817,13 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-GitHub commit `5ea5ec2` (Implement cellular physical progress curves
-and Gantt baseline overlay) is the confirmed pushed checkpoint. The
-read-only execution forecast patch is based on the verified committed
-source and has been installed and reviewed locally by the user. The
-cellular-variance patch is incremental AFTER Forecast. Check local HEAD
-and apply --check before applying. No database migration is required.
-Commit and push of Forecast or variance are not yet confirmed.
+GitHub commit `bedb7d4` (Implement cellular forecast and variance
+analysis) is the confirmed pushed checkpoint. User confirmed 27 API
+regression groups, eight frontend tests, successful build, and the
+Forecast and variance demo UI including scenario sensitivity. The new
+resource/cost foundation patch is incremental on this checkpoint.
+It requires the additive migration `ab41c72f0e29` and is pending local
+review and commit. Keep the demo DB and standalone seed script outside Git.
 
 ### Git safety rules
 
@@ -915,14 +991,15 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Locally verify the incremental cellular-variance patch on the demo
-reservoir, then review, commit and push Forecast and variance if not
-already committed. Possible next milestones are persistence/versioning of
-reviewed forecasts, measured production-rate support for remaining-work
-estimates, and time-phased physical progress profiles/frozen quantity
-targets. Agree on the next focused milestone before adding tables or
-new workflow assumptions. Never silently replace the accepted baseline,
-overwrite actual dates or conflate physical percent with elapsed time.
+Apply the resource/cost foundation patch on bedb7d4, back up and migrate
+the local DB, optionally seed the demo costs, check the Resources and
+Costs workflows and review/commit/push. Prioritize a practical resource
+and cost workflow (scope, rate and quantity changes, completeness and
+cost-plan acceptance/period controls when agreed) before broad display
+and UX refinements. Continue targeted engineering regressions; no
+unrequested independent decision-support layer. Never silently replace
+accepted baselines, overwrite actual dates or conflate cost with
+physical progress.
 
 Future objectives should be selected one at a time. Public holidays,
 custom calendars, negative lag, zero-duration milestones and resource

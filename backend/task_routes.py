@@ -64,6 +64,8 @@ def create_task(
     task: TaskCreate,
     db: Session = Depends(get_db),
 ):
+    # Serialize leaf-to-composite validation with resource assignments.
+    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     # -----------------------------------------
     # Check project
     # -----------------------------------------
@@ -165,6 +167,7 @@ def update_task(
     task: TaskUpdate,
     db: Session = Depends(get_db),
 ):
+    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     # -----------------------------------------
     # Find task
     # -----------------------------------------

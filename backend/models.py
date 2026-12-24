@@ -1,6 +1,7 @@
 from sqlalchemy import (
     Column,
     Integer,
+    BigInteger,
     String,
     Text,
     ForeignKey,
@@ -799,4 +800,66 @@ class ProjectBaselineProgressObservation(Base):
     __table_args__ = (
         UniqueConstraint("baseline_id", "digest", name="uq_baseline_progress_observation_digest"),
         CheckConstraint("actual_progress >= 0 AND actual_progress <= 100", name="ck_baseline_observation_progress"),
+    )
+
+
+# =========================================
+# Cellular resource and cost control
+# =========================================
+
+class ProjectResourceSettings(Base):
+    __tablename__ = "project_resource_settings"
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="RESTRICT"), primary_key=True)
+    currency = Column(String(3), nullable=False)
+
+
+class ProjectResource(Base):
+    __tablename__ = "project_resources"
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, index=True)
+    code = Column(String(50), nullable=False)
+    name = Column(String(200), nullable=False)
+    category = Column(String(20), nullable=False)
+    unit = Column(String(30), nullable=False)
+    __table_args__ = (
+        UniqueConstraint("project_id", "code", name="uq_project_resource_code"),
+        CheckConstraint("category IN ('labor','equipment','material','subcontract','other')",
+                        name="ck_project_resource_category"),
+    )
+
+
+class TaskResourcePlan(Base):
+    __tablename__ = "task_resource_plans"
+    id = Column(Integer, primary_key=True)
+    resource_id = Column(Integer, ForeignKey("project_resources.id", ondelete="RESTRICT"), nullable=False, index=True)
+    task_id = Column(Integer, ForeignKey("tasks.id", ondelete="RESTRICT"), nullable=False, index=True)
+    # Exact scaled integers: quantity x1000, currency rate x100.
+    # Multiplication and aggregation use Python integers, not SQLite REAL.
+    quantity_milli = Column(BigInteger, nullable=False)
+    rate_cents = Column(BigInteger, nullable=False)
+    __table_args__ = (
+        UniqueConstraint("task_id", "resource_id", name="uq_task_resource_plan"),
+        CheckConstraint("quantity_milli BETWEEN 0 AND 999999999999999", name="ck_resource_plan_quantity"),
+        CheckConstraint("rate_cents BETWEEN 0 AND 999999999999999", name="ck_resource_plan_rate"),
+    )
+
+
+class TaskResourceUsage(Base):
+    __tablename__ = "task_resource_usage"
+    id = Column(Integer, primary_key=True)
+    plan_id = Column(Integer, ForeignKey("task_resource_plans.id", ondelete="RESTRICT"), nullable=False, index=True)
+    usage_date = Column(Date, nullable=False)
+    reference = Column(String(100), nullable=False)
+    quantity_milli = Column(BigInteger, nullable=False)
+    rate_cents = Column(BigInteger, nullable=False)
+    note = Column(Text, nullable=True)
+    recorded_at = Column(DateTime, nullable=False)
+    voided_at = Column(DateTime, nullable=True)
+    void_reason = Column(Text, nullable=True)
+    __table_args__ = (
+        UniqueConstraint("plan_id", "reference", name="uq_resource_usage_reference"),
+        CheckConstraint("quantity_milli BETWEEN 1 AND 999999999999999", name="ck_resource_usage_quantity"),
+        CheckConstraint("rate_cents BETWEEN 0 AND 999999999999999", name="ck_resource_usage_rate"),
+        CheckConstraint("(voided_at IS NULL AND void_reason IS NULL) OR "
+                        "(voided_at IS NOT NULL AND void_reason IS NOT NULL)", name="ck_resource_void_pair"),
     )

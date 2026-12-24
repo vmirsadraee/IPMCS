@@ -17,6 +17,7 @@ from models import (
     TaskExecutionBaseline,
     ProjectScheduleBaseline,
     TaskExecutionConstraint,
+    ProjectResource, ProjectResourceSettings,
 )
 from schemas import (
     ProjectCreate,
@@ -527,6 +528,7 @@ def delete_project(
     project_id: int,
     db: Session = Depends(get_db),
 ):
+    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
     existing_project = (
         db.query(Project)
         .filter(Project.id == project_id)
@@ -543,6 +545,8 @@ def delete_project(
     # destroy them through the existing project deletion workflow.
     if db.query(ProjectScheduleBaseline.id).filter_by(project_id=project_id).first():
         raise HTTPException(409, "Projects with accepted schedule baselines cannot be deleted.")
+    if db.query(ProjectResource.id).filter_by(project_id=project_id).first():
+        raise HTTPException(409, "Projects with resource records cannot be deleted. Review resource history first.")
 
     try:
 
@@ -694,6 +698,7 @@ def delete_project(
         # Delete project
         # -----------------------------------------
 
+        db.query(ProjectResourceSettings).filter_by(project_id=project_id).delete(synchronize_session=False)
         db.delete(existing_project)
 
         # -----------------------------------------

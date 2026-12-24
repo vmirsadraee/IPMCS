@@ -5,6 +5,7 @@ import "./ProjectDetails.css";
 import { getTranslation, clampProgress } from "./project-details/utils";
 import WBSSection from "./project-details/WBSSection";
 import ProjectSummaryTabs from "./project-details/ProjectSummaryTabs";
+import ResourceCostSection from "./project-details/ResourceCostSection";
 import ScheduleSection from "./project-details/ScheduleSection";
 
 
@@ -782,6 +783,10 @@ const handleChildCreated = async () => {
           topLevelTaskCount={topLevelTaskCount}
           t={t}
         />
+
+        {(activeTab === "resources" || activeTab === "costs") && (
+          <ResourceCostSection key={id} projectId={id} mode={activeTab} t={t} />
+        )}
 
         {activeTab === "schedule" && (
           <ScheduleSection

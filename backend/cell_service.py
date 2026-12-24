@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from models import (
     Task, TaskProgressHistory, TaskQuantity, TaskExecutionBaseline,
-    TaskExecutionReport,
+    TaskExecutionReport, TaskResourcePlan,
 )
 
 
@@ -309,7 +309,7 @@ def has_independent_execution(db: Session, task: Task) -> bool:
         or task.status in ("in_progress", "completed")
     ):
         return True
-    for model in (TaskProgressHistory, TaskQuantity, TaskExecutionReport, TaskExecutionBaseline):
+    for model in (TaskProgressHistory, TaskQuantity, TaskExecutionReport, TaskExecutionBaseline, TaskResourcePlan):
         if db.query(model.id).filter(model.task_id == task.id).first() is not None:
             return True
     return False
