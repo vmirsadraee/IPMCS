@@ -1,3 +1,4 @@
+import { apiFetch } from "../context/authContext.js";
 
 import { useRef, useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
@@ -444,8 +445,8 @@ function ProjectSetupWizard({ onProjectCreated, onCancel }) {
        * =======================================
        */
 
-      const response = await fetch(
-        "http://127.0.0.1:8000/api/projects/setup",
+      const response = await apiFetch(
+        "/api/projects/setup",
         {
           method: "POST",
           headers: {

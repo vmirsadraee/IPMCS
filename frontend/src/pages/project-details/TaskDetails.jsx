@@ -1,3 +1,4 @@
+import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useState } from "react";
 import TaskExecutionReports from "../TaskExecutionReports";
 import { getTranslation, clampProgress, progressIssue, scheduleIssue } from "./utils";
@@ -38,8 +39,8 @@ function ExecutionConstraints({
     setError("");
 
     try {
-      const response = await fetch(
-        `http://127.0.0.1:8000/api/tasks/${taskId}/execution-constraints`
+      const response = await apiFetch(
+        `/api/tasks/${taskId}/execution-constraints`
       );
 
       if (!response.ok) {
@@ -76,8 +77,8 @@ function ExecutionConstraints({
       setError("");
 
       try {
-        const response = await fetch(
-          `http://127.0.0.1:8000/api/tasks/${taskId}/execution-constraints`
+        const response = await apiFetch(
+          `/api/tasks/${taskId}/execution-constraints`
         );
 
         if (!response.ok) {
@@ -129,8 +130,8 @@ function ExecutionConstraints({
     setError("");
 
     try {
-      const response = await fetch(
-        `http://127.0.0.1:8000/api/tasks/${taskId}/execution-constraints`,
+      const response = await apiFetch(
+        `/api/tasks/${taskId}/execution-constraints`,
         {
           method: "POST",
           headers: {
@@ -181,8 +182,8 @@ function ExecutionConstraints({
     setError("");
 
     try {
-      const response = await fetch(
-        `http://127.0.0.1:8000/api/execution-constraints/${constraint.id}`,
+      const response = await apiFetch(
+        `/api/execution-constraints/${constraint.id}`,
         {
           method: "PUT",
           headers: {
@@ -508,8 +509,8 @@ export default function TaskDetails({
         payload.progress = numericProgress;
       }
 
-      const response = await fetch(
-        `http://127.0.0.1:8000/api/tasks/${task.id}`,
+      const response = await apiFetch(
+        `/api/tasks/${task.id}`,
         {
           method: "PUT",
           headers: {
@@ -772,35 +773,35 @@ export default function TaskDetails({
           <h5>{getTranslation(t, "editTask", "Edit Task")}</h5>
 
           <div className="task-details-grid">
-            {field("Task Code", "code")}
-            {field("Task Name", "name")}
-            {field("Weight (%)", "weight", "number")}
-            {field("Progress (%)","progress","number",null,
+            {field(t("taskCode"), "code")}
+            {field(t("taskName"), "name")}
+            {field(t("taskWeightPercent"), "weight", "number")}
+            {field(t("taskProgressPercent"),"progress","number",null,
                    composite || form.progress_type !== "manual")}
             {field(
                   getTranslation(t, "durationWorkingDays", "Duration (working days)"),
                   "duration","number",null,composite )}
-            {field("Planned Start", "planned_start", "date", null, composite)}
-            {field("Planned Finish","planned_finish","date",null,
+            {field(t("plannedStart"), "planned_start", "date", null, composite)}
+            {field(t("plannedFinish"),"planned_finish","date",null,
                    composite || (Boolean(form.planned_start) && Number.isInteger(Number(form.duration))
                    && Number(form.duration) > 0) )}
-            {field("Actual Start", "actual_start", "date", null, composite)}
-            {field("Actual Finish", "actual_finish", "date", null, composite)}
+            {field(t("actualStart"), "actual_start", "date", null, composite)}
+            {field(t("actualFinish"), "actual_finish", "date", null, composite)}
 
-            {field("Status", "status", "text", [
-              { value: "not_started", label: "Not Started" },
-              { value: "in_progress", label: "In Progress" },
-              { value: "completed", label: "Completed" },
-              { value: "on_hold", label: "On Hold" },
+            {field(t("status"), "status", "text", [
+              { value: "not_started", label: t("not_started") },
+              { value: "in_progress", label: t("in_progress") },
+              { value: "completed", label: t("completed") },
+              { value: "on_hold", label: t("on_hold") },
             ])}
 
-            {field("Priority", "priority", "text", [
-              { value: "low", label: "Low" },
-              { value: "medium", label: "Medium" },
-              { value: "high", label: "High" },
+            {field(t("priority"), "priority", "text", [
+              { value: "low", label: t("low") },
+              { value: "medium", label: t("medium") },
+              { value: "high", label: t("high") },
             ])}
 
-            {field("Progress Type", "progress_type", "text",
+            {field(t("taskProgressType"), "progress_type", "text",
               composite
                 ? [{ value: "weighted", label: t("cellDerivedProgress") }]
                 : [
@@ -813,8 +814,8 @@ export default function TaskDetails({
               composite
             )}
 
-            {field("Description", "description", "textarea")}
-            {field("Notes", "notes", "textarea")}
+            {field(t("description"), "description", "textarea")}
+            {field(t("notes"), "notes", "textarea")}
           </div>
 
           <label className="task-edit-checkbox">
@@ -825,7 +826,7 @@ export default function TaskDetails({
               onChange={updateField}
               disabled={saving}
             />
-            Include in project progress
+            {t("taskIncludeProgress")}
           </label>
 
           {composite && <p className="cell-type-caption">{t("scheduleDerived")}</p>}
@@ -842,7 +843,7 @@ export default function TaskDetails({
 
           <div className="task-details-actions">
             <button type="submit" disabled={saving}>
-              {saving ? "Saving..." : "Save Changes"}
+              {saving ? t("saving") : t("taskSaveChanges")}
             </button>
 
             <button
@@ -850,7 +851,7 @@ export default function TaskDetails({
               onClick={cancelEditing}
               disabled={saving}
             >
-              Cancel
+              {t("cancel")}
             </button>
           </div>
         </form>

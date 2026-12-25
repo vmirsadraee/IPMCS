@@ -1,3 +1,4 @@
+import { apiFetch } from "../../context/authContext.js";
 export function getTranslation(t, key, fallback) {
   const translated = t(key);
 
@@ -72,7 +73,7 @@ export function visibleRows(tasks, expandedTasks = null) {
 }
 
 
-export const SCHEDULE_API = "http://127.0.0.1:8000/api";
+export const SCHEDULE_API = "/api";
 
 export async function readScheduleResponse(response) {
   const data = await response.json();
@@ -83,5 +84,5 @@ export async function readScheduleResponse(response) {
 }
 
 export async function fetchNetworkSchedule(projectId, signal) {
-  return readScheduleResponse(await fetch(`${SCHEDULE_API}/projects/${projectId}/network-schedule`, { signal }));
+  return readScheduleResponse(await apiFetch(`${SCHEDULE_API}/projects/${projectId}/network-schedule`, { signal }));
 }

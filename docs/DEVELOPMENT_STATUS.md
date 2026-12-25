@@ -1,6 +1,6 @@
 # IPMCS --- Development Status & Handoff
 
-**Last updated:** 2026-12-24\
+**Last updated:** 2026-12-25\
 **Project root:** `/mnt/c/react/ipmcs`\
 **Git branch:** `main`\
 **Remote status:** `main` tracks `origin/main`
@@ -41,6 +41,111 @@ functionally verified.
 - Manual planned finish remains available when either input
   is missing.
 - Backend remains the authoritative calculation source.
+
+### Local administrator login and Forecast usability --- 2026-12-25
+
+User noticed the previous header's user identifier was missing and that
+the Forecast tab initially had no result. Inspection confirmed the old
+header contained only static VM/System Administrator text; no account
+table, login endpoint or authenticated session existed. No user record
+was deleted. The user had already applied the workspace UX patch; its
+local commit status was not yet confirmed.
+
+- Add local administrator accounts and revocable server-side sessions.
+  Account creation and password reset require local access to
+  `backend/manage_users.py`; no default password or public registration.
+  Passwords are salted and hashed using PBKDF2-HMAC-SHA256 (600,000
+  iterations). Session tokens are random, only their SHA-256 digests are
+  stored, and the browser receives an HttpOnly, SameSite=Strict cookie.
+  Sessions expire after 12 hours. Failed attempts on known accounts are
+  temporarily locked after five failures; password reset revokes sessions.
+- All existing domain API routers require authentication. The root and
+  health endpoints remain public, as do the authentication endpoints
+  needed to sign in or out. Mutating requests reject unexpected browser
+  origins. API responses use no-store. Frontend project requests use
+  relative /api paths via Vite dev/preview proxy to 127.0.0.1:8000;
+  unauthorized responses return the workspace to the login form.
+- Login and logout are bilingual, the real account display name appears
+  in the header, and the workspace is not shown until the session check
+  succeeds. All accounts created by the CLI are administrators with
+  access to all projects. This is a local-use login, not a production
+  identity/authorization solution; public deployment requires TLS,
+  Secure cookies, a deployment proxy, security review, stronger abuse
+  controls and explicit role/project authorization requirements.
+- Additive migration `3c5a9e71b842` on top of `91d6f7a20c43` creates
+  user_accounts and user_sessions only. Existing projects, tasks,
+  resource ledgers and accepted versions are preserved. Back up the DB
+  and stop both services before applying/migrating; restart both after
+  configuring an account. Old standalone unauthenticated API scripts
+  must be adapted before reuse. No need to reinstall the reservoir demo.
+- Forecast was blocked, not disabled: the demo requires remaining work
+  for 02.2.1 (6 working days) and a release estimate for 03.1
+  (2027-01-17). The UI now automatically shows outstanding input rows
+  when blocked. Entered assumptions and selected baseline remain in
+  memory while navigating within the current project's tabs. On return
+  the backend recalculates rather than displaying a stale result. A new
+  project, full reload, sign-out or reset clears the in-memory draft;
+  no estimate is automatically saved as a project record.
+
+Isolated validation: five authentication test groups passed, including
+unauthenticated requests to all domain routes, cookie restrictions,
+wrong credentials, temporary lockout, password reset and revocation,
+session expiry, origin rejection, and authentication-required access.
+All 32 prior API regression groups passed using real login. The fixed
+authentication query is measured separately in domain query-scaling
+tests. Fourteen frontend model tests and the production build passed;
+lint has the six pre-existing warnings and no errors. An upgrade from
+91d6f7a20c43 on a copied demo preserved all 18 existing non-version
+tables and their 112 rows, with integrity and foreign-key checks passing.
+HTTP smoke test through actual Vite and FastAPI passed: sign in, read
+project list, compute demo forecast (2027-04-20 as of 2026-12-25 UTC),
+sign out, then reject project access. Browser visual/interactive
+verification remains pending because the local Chromium executable
+is unavailable. No user database or remote repository was changed.
+
+### Project workspace and usability --- 2026-12-25
+
+The user confirmed the approved budget V1 remained fixed at
+87,111,000,000 IRR after the current resource plan rose to
+87,411,000,000 IRR. Actual cost remained 13,869,200,000 IRR.
+The resource/budget milestone is committed and pushed as d46e64f.
+
+This frontend-only milestone focuses on management access and readability:
+
+- The portfolio dashboard links to actual projects and displays API
+  status counts, rather than decorative statistics or inactive actions.
+- Project Overview shows live cellular physical progress, top-level
+  cells, and independent schedule and cost comparisons using the latest
+  accepted versions. Partial coverage, comparison diagnostics, and
+  outside-budget lines remain visible. Missing data is not zero.
+  The overall live WBS and frozen baseline comparison may use different
+  weights. Refresh comparisons rereads the schedule/cost comparisons.
+- Tab and schedule/cost view URLs support direct access and back/forward
+  navigation. Reports provides shortcuts to existing analyses, not a new
+  reporting engine. The project edit button opens the existing form in
+  place, and the workspace reloads after save.
+- WBS starts with top-level branches open. Search by code or task name
+  (including Persian character normalization) finds hidden descendants;
+  selection opens its ancestors. Expand/collapse controls and keyboard
+  access improve navigation. Resource usage and allocation editing
+  scroll/focus the relevant form.
+- A shared workspace stylesheet improves the responsive layout, Arabic/
+  Persian right-to-left direction, monetary digit readability and
+  focus indication. Newly added interface labels have English and
+  Persian translations. Older screens and server error messages can
+  still contain English. All calculations, existing API contracts and
+  database rules are unchanged; no migration is needed.
+
+Verification on an isolated copy: 32 existing backend regression
+groups passed, all 13 frontend model tests passed (five new workspace
+tests), the production build passed, and lint reported the same six
+existing warnings and no errors. Demo API responses confirmed the
+frozen/current/actual cost figures above and 30 execution cells with
+9 allocated cells. A browser runtime was unavailable in the test
+environment, so interactive and visual checks on the user's actual
+application remain pending, including desktop/mobile layout, RTL,
+search, edit/save, back/forward navigation and resource form focus.
+No user database or remote repository was changed in this milestone.
 
 ### Immutable cellular resource budgets --- 2026-12-24
 
@@ -882,12 +987,14 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-GitHub commit `351176f` (Implement cellular resource allocation and
-consumption cost control) is the confirmed clean pushed checkpoint.
-The user confirmed the resource/actual cost workflows including booking
-and voiding. The current incremental cost-budget patch is pending local
-review, migration `91d6f7a20c43`, commit and push. Keep database
-backups and standalone deployment scripts outside Git.
+GitHub commit `d46e64f` (Implement immutable cellular resource
+budgets and cost variance control) is the last confirmed clean pushed
+checkpoint. The user applied the workspace UX patch and reported the
+missing login and blocked Forecast. The login/Forecast follow-up patch
+is based on the applied UX patch, not bare d46e64f. The UX commit status
+is unconfirmed. Stop services, apply only if the patch checks cleanly,
+back up and migrate, create the local account and run tests before
+committing/pushing. Keep DB backups outside Git.
 
 ### Git safety rules
 
@@ -1055,24 +1162,27 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Review/apply the budget patch on `351176f`, stop the backend,
-back up and migrate the DB, then verify the partial budget demo,
-frozen version and current-plan revision behavior. Commit/push
+Review/apply the login/Forecast patch on the workspace UX changes.
+Stop both development servers, back up the SQLite database, migrate
+to `3c5a9e71b842`, and create the local administrator using the CLI.
+Restart backend and Vite, test sign-in, project access, sign-out,
+Forecast inputs and tab switching, WBS editing and existing approved
+budget comparisons. Verify the unauthenticated API rejects requests,
+run both backend test files and frontend test/build/lint. Commit/push
 only after successful local checks.
 
-Next agreed priority: the presentation and ease of use. Start with
-a focused UX review of Project Details, navigation, WBS, Schedule,
-Resources, Costs and reports. Retain the existing project-control
-logic, and improve discoverability of actions (including scrolling
-to the resource usage form), responsive layouts, table readability,
-language consistency and informative errors. Do not silently replace
-accepted baselines, overwrite actual dates or conflate cost with
-physical progress.
+Continue with a focused usability and release review: remaining
+project/task input workflows, clear reporting and export requirements,
+consistent labels and errors, and end-to-end testing against the
+reservoir demo. Preserve the cellular architecture and authoritative
+backend calculations. Do not silently overwrite accepted baselines,
+actual dates, or resource ledger records.
 
 Future objectives should be selected one at a time. Public holidays,
-custom calendars, negative lag, zero-duration milestones and resource
-leveling remain deferred. Avoid splitting modules further unless a
-distinct responsibility or measurable maintenance problem justifies it.
+custom calendars, negative lag, zero-duration milestones, earned
+value, resource leveling and multi-user project permissions remain
+deferred. Avoid splitting modules further unless a distinct
+responsibility or measurable maintenance problem justifies it.
 
 ## 7. Development Direction
 

@@ -1,0 +1,179 @@
+"""Local administrator authentication; opaque, revocable server-side sessions."""
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import time
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
+
+from database import SessionLocal
+from models import UserAccount, UserSession
+
+router = APIRouter(prefix="/api/auth", tags=["authentication"])
+COOKIE = "ipmcs_session"
+SESSION_SECONDS = 12 * 60 * 60
+LOCK_SECONDS = 60
+MAX_FAILURES = 5
+ROUNDS = 600_000
+ALLOWED_ORIGINS = [
+    "http://localhost:5173", "http://127.0.0.1:5173",
+    "http://localhost:4173", "http://127.0.0.1:4173",
+] + [item.strip() for item in os.getenv("IPMCS_ALLOWED_ORIGINS", "").split(",") if item.strip()]
+SECURE_COOKIE = os.getenv("IPMCS_SECURE_COOKIE") == "1"
+
+
+def normalize_username(value: str) -> str:
+    name = value.strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,63}", name):
+        raise ValueError("Username must contain 3–64 ASCII letters, numbers, dots, underscores or hyphens.")
+    return name
+
+
+def password_hash(password: str) -> str:
+    if not 12 <= len(password) <= 256:
+        raise ValueError("Password must contain 12–256 characters.")
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, ROUNDS)
+    return f"pbkdf2_sha256${ROUNDS}${salt.hex()}${digest.hex()}"
+
+
+def password_matches(password: str, stored: str | None) -> bool:
+    # Do comparable hashing even for unknown accounts.
+    if stored is None:
+        stored = f"pbkdf2_sha256${ROUNDS}${'00' * 16}${'00' * 32}"
+    try:
+        algorithm, rounds, salt, digest = stored.split("$")
+        if algorithm != "pbkdf2_sha256" or int(rounds) != ROUNDS:
+            return False
+        computed = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds))
+        return hmac.compare_digest(computed, bytes.fromhex(digest))
+    except (ValueError, TypeError):
+        return False
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def create_account(username: str, display_name: str, password: str, *, reset: bool = False):
+    """Called only by the local CLI (and tests); no public account setup endpoint."""
+    username = normalize_username(username)
+    display_name = display_name.strip()
+    if not 1 <= len(display_name) <= 120:
+        raise ValueError("Display name must contain 1–120 characters.")
+    hashed = password_hash(password)
+    with SessionLocal() as db:
+        user = db.scalar(select(UserAccount).where(UserAccount.username == username))
+        if reset:
+            if user is None:
+                raise ValueError("User does not exist.")
+            user.password_hash = hashed
+            user.failed_attempts = 0
+            user.locked_until = 0
+            db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+        else:
+            if user is not None:
+                raise ValueError("User already exists; use reset-password if needed.")
+            db.add(UserAccount(username=username, display_name=display_name, password_hash=hashed))
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise ValueError("Account could not be created; username may already exist.") from exc
+
+
+def protect_origin(request: Request):
+    # Cookie-authenticated mutations reject unexpected browser origins.
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = request.headers.get("origin")
+        if (origin is not None and origin not in ALLOWED_ORIGINS) or request.headers.get("sec-fetch-site") == "cross-site":
+            raise HTTPException(403, "Untrusted request origin.")
+
+
+def identity(user: UserAccount):
+    return {"username": user.username, "display_name": user.display_name, "role": "administrator"}
+
+
+def require_user(request: Request):
+    protect_origin(request)
+    token = request.cookies.get(COOKIE, "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
+        raise HTTPException(401, "Authentication required.")
+    # Keep session lookup in its own short read transaction, independent of domain writes.
+    with SessionLocal() as db:
+        user = db.scalar(
+            select(UserAccount).join(UserSession, UserSession.user_id == UserAccount.id)
+            .where(UserSession.token_hash == token_hash(token), UserSession.expires_at > int(time.time()))
+        )
+        if user is None:
+            raise HTTPException(401, "Authentication required.")
+        return identity(user)
+
+
+class Credentials(BaseModel):
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=256)
+
+
+@router.post("/login")
+def login(credentials: Credentials, request: Request, response: Response):
+    protect_origin(request)
+    try:
+        username = normalize_username(credentials.username)
+    except ValueError:
+        username = ""
+    now = int(time.time())
+    with SessionLocal() as db:
+        # Serialize failure counters and session creation against other logins/resets.
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        user = db.scalar(select(UserAccount).where(UserAccount.username == username))
+        if user is not None and user.locked_until > now:
+            raise HTTPException(429, "Too many failed attempts. Try again shortly.")
+        verified = password_matches(credentials.password, user.password_hash if user else None)
+        if not verified or user is None:
+            if user is not None:
+                user.failed_attempts += 1
+                if user.failed_attempts >= MAX_FAILURES:
+                    user.failed_attempts = 0
+                    user.locked_until = now + LOCK_SECONDS
+                db.commit()
+            raise HTTPException(401, "Invalid username or password.")
+        user.failed_attempts = 0
+        user.locked_until = 0
+        db.execute(delete(UserSession).where(UserSession.expires_at <= now))
+        # Rotate any session carried by this browser instead of retaining it.
+        old = request.cookies.get(COOKIE)
+        if old:
+            db.execute(delete(UserSession).where(UserSession.token_hash == token_hash(old)))
+        token = secrets.token_urlsafe(32)
+        db.add(UserSession(token_hash=token_hash(token), user_id=user.id, expires_at=now + SESSION_SECONDS))
+        data = identity(user)
+        db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
+                        secure=SECURE_COOKIE, samesite="strict", path="/api")
+    return data
+
+
+@router.get("/me")
+def me(request: Request, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return require_user(request)
+
+
+@router.post("/logout")
+def logout(request: Request, response: Response):
+    protect_origin(request)
+    token = request.cookies.get(COOKIE)
+    if token:
+        with SessionLocal() as db:
+            db.execute(delete(UserSession).where(UserSession.token_hash == token_hash(token)))
+            db.commit()
+    response.delete_cookie(COOKIE, path="/api", httponly=True, secure=SECURE_COOKIE, samesite="strict")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "logged_out"}

@@ -1,3 +1,4 @@
+import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useState } from "react";
 import { readScheduleResponse, SCHEDULE_API } from "./utils";
 import { calendarDay, formatGanttDay } from "./ganttModel";
@@ -74,7 +75,7 @@ export default function ProgressCurve({ projectId, t }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(url, { signal: controller.signal }).then(readScheduleResponse).then(rows => {
+    apiFetch(url, { signal: controller.signal }).then(readScheduleResponse).then(rows => {
       if (!controller.signal.aborted) {
         setVersions(rows); setSelected(old => rows.some(row => row.version === old) ? old : rows[0]?.version ?? null);
         setLoadError("");
@@ -86,7 +87,7 @@ export default function ProgressCurve({ projectId, t }) {
   useEffect(() => {
     if (selected == null) return;
     const controller = new AbortController();
-    fetch(`${url}/${selected}/progress-curve`, { signal: controller.signal }).then(readScheduleResponse).then(result => {
+    apiFetch(`${url}/${selected}/progress-curve`, { signal: controller.signal }).then(readScheduleResponse).then(result => {
       if (!controller.signal.aborted) { setData(result); setError(""); }
     }).catch(err => { if (!controller.signal.aborted) setError(err.message); });
     return () => controller.abort();
@@ -97,7 +98,7 @@ export default function ProgressCurve({ projectId, t }) {
     if (busy || !data?.review_digest || !note.trim()) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      await readScheduleResponse(await fetch(`${url}/${selected}/progress-observations`, {
+      await readScheduleResponse(await apiFetch(`${url}/${selected}/progress-observations`, {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({expected_digest: data.review_digest, note: note.trim()}),
       }));

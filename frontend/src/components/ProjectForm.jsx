@@ -1,3 +1,4 @@
+import { apiFetch } from "../context/authContext.js";
 
 import { useEffect, useState } from "react";
 import { useLanguage } from "../context/LanguageContext";
@@ -60,8 +61,8 @@ function ProjectForm({
 
     try {
       const url = project
-        ? `http://127.0.0.1:8000/api/projects/${project.id}`
-        : "http://127.0.0.1:8000/api/projects";
+        ? `/api/projects/${project.id}`
+        : "/api/projects";
 
       const method = project ? "PUT" : "POST";
 
@@ -72,7 +73,7 @@ function ProjectForm({
         status: project ? formData.status : "planning",
       };
 
-      const response = await fetch(url, {
+      const response = await apiFetch(url, {
         method,
         headers: {
           "Content-Type": "application/json",

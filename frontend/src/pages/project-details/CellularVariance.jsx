@@ -1,3 +1,4 @@
+import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useMemo, useState } from "react";
 import { readScheduleResponse, SCHEDULE_API } from "./utils";
 import "./ProgressCurve.css";
@@ -37,7 +38,7 @@ export default function CellularVariance({ projectId, t }) {
   const [sort, setSort] = useState("gap");
   useEffect(() => {
     const controller = new AbortController();
-    fetch(url, { signal: controller.signal }).then(readScheduleResponse).then(list => {
+    apiFetch(url, { signal: controller.signal }).then(readScheduleResponse).then(list => {
       if (!controller.signal.aborted) {
         setVersions(list);
         setSelected(old => list.some(v => v.version === old) ? old : list[0]?.version ?? null);
@@ -49,7 +50,7 @@ export default function CellularVariance({ projectId, t }) {
   useEffect(() => {
     if (selected == null) return;
     const controller = new AbortController();
-    fetch(`${url}/${selected}/cellular-variance`, { signal: controller.signal })
+    apiFetch(`${url}/${selected}/cellular-variance`, { signal: controller.signal })
       .then(readScheduleResponse).then(result => {
         if (!controller.signal.aborted) { setData(result); setError(""); }
       }).catch(err => { if (!controller.signal.aborted) setError(err.message); });

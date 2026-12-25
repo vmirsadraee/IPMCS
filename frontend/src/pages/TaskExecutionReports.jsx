@@ -1,7 +1,8 @@
+import { apiFetch } from "../context/authContext.js";
 
 import { useCallback, useEffect, useState } from "react";
 
-const API = "http://127.0.0.1:8000/api";
+const API = "/api";
 
 function tr(t, key, fallback) {
   const value = t(key);
@@ -74,8 +75,8 @@ export default function TaskExecutionReports({ taskId, t, readOnly = false, onRe
 
     try {
       const [reportsResponse, summaryResponse] = await Promise.all([
-        fetch(`${API}/tasks/${taskId}/execution-reports`),
-        fetch(
+        apiFetch(`${API}/tasks/${taskId}/execution-reports`),
+        apiFetch(
           `${API}/tasks/${taskId}/execution-summary?as_of_date=${selectedDate}`
         ),
       ]);
@@ -157,7 +158,7 @@ export default function TaskExecutionReports({ taskId, t, readOnly = false, onRe
       let response;
 
       if (editingReportId !== null) {
-        response = await fetch(
+        response = await apiFetch(
           `${API}/execution-reports/${editingReportId}`,
           {
             method: "PUT",
@@ -170,7 +171,7 @@ export default function TaskExecutionReports({ taskId, t, readOnly = false, onRe
           }
         );
       } else {
-        response = await fetch(
+        response = await apiFetch(
           `${API}/tasks/${taskId}/execution-reports`,
           {
             method: "POST",
@@ -215,7 +216,7 @@ export default function TaskExecutionReports({ taskId, t, readOnly = false, onRe
     }
 
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API}/execution-reports/${reportId}/history`
       );
       const data = await readResponse(response);

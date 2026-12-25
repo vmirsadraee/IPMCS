@@ -1,3 +1,4 @@
+import { apiFetch } from "../context/authContext.js";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useLanguage } from "../context/LanguageContext";
@@ -23,7 +24,7 @@ function Projects() {
     setLoading(true);
     setError("");
 
-    fetch("http://127.0.0.1:8000/api/projects")
+    apiFetch("/api/projects")
       .then((response) => {
         if (!response.ok) {
           throw new Error("Failed to fetch projects");
@@ -105,8 +106,8 @@ function Projects() {
     }
 
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/api/projects/" +
+      const response = await apiFetch(
+        "/api/projects/" +
           project.id,
         {
           method: "DELETE",

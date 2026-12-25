@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { apiFetch } from "../../context/authContext.js";
+import { useMemo, useState } from "react";
+import { findCells } from "./workspaceModel";
 import TaskDetails from "./TaskDetails";
 import { getTranslation, clampProgress, progressIssue } from "./utils";
 
@@ -86,8 +88,8 @@ function AddChildTaskForm({
     setError("");
 
     try {
-      const response = await fetch(
-        "http://127.0.0.1:8000/api/tasks",
+      const response = await apiFetch(
+        "/api/tasks",
         {
           method: "POST",
           headers: {
@@ -466,22 +468,7 @@ function WBSTaskRow({
         onClick={() =>
           onSelect(task)
         }
-        role="button"
-        tabIndex={0}
-        onKeyDown={(event) => {
-
-          if (
-            event.key === "Enter" ||
-            event.key === " "
-          ) {
-
-            event.preventDefault();
-
-            onSelect(task);
-
-          }
-
-        }}
+        id={`wbs-cell-${task.id}`}
       >
 
         {/* ---------------------------------
@@ -502,6 +489,7 @@ function WBSTaskRow({
                 onToggle(task.id);
 
               }}
+              aria-expanded={isExpanded}
               aria-label={
                 isExpanded
                   ? getTranslation(
@@ -562,9 +550,8 @@ function WBSTaskRow({
             </div>
 
 
-            <strong className="wbs-task-name">
-              {task.name || "-"}
-            </strong>
+            <button type="button" className="wbs-task-name wbs-task-name-button" aria-expanded={isSelected}
+              onClick={event=>{event.stopPropagation();onSelect(task);}}>{task.name || "-"}</button>
 
 
             {!task.include_in_progress && (
@@ -807,7 +794,10 @@ export default function WBSSection({
   cancelAddChild,
   handleChildCreated,
   refreshExecutionState,
+  cellIndex, openTask, expandAll, collapseAll,
 }) {
+  const [query,setQuery]=useState("");
+  const matches=useMemo(()=>findCells(cellIndex,query),[cellIndex,query]);
   const wbsTitle =
     getTranslation(
       t,
@@ -904,38 +894,17 @@ export default function WBSSection({
           </div>
 
 
-          {/* ---------------------------------
-              WBS Explanation
-          --------------------------------- */}
-
-          <div className="project-wizard-next-stage">
-
-            <span className="project-section-eyebrow">
-              {getTranslation(
-                t,
-                "wbsStructure",
-                "WBS Structure"
-              )}
-            </span>
-
-            <strong>
-              {getTranslation(
-                t,
-                "wbsHierarchyTitle",
-                "Build the project hierarchy"
-              )}
-            </strong>
-
-            <p>
-              {getTranslation(
-                t,
-                "wbsHierarchyDescription",
-                "The operations created during project setup are the main project operations. Use the + button on any operation to create its detailed subtasks. The same action can be used at deeper levels to build the full WBS hierarchy."
-              )}
-            </p>
-
+          <div className="workspace-wbs-tools">
+            <label>{t("workspaceFindCell")}
+              <input type="search" value={query} placeholder={t("workspaceFindCellHint")} onChange={event=>setQuery(event.target.value)}/>
+            </label>
+            <button type="button" className="secondary-button" onClick={expandAll}>{t("workspaceExpandAll")}</button>
+            <button type="button" className="secondary-button" onClick={collapseAll}>{t("workspaceCollapseAll")}</button>
           </div>
-
+          {query.trim()&&<div className="workspace-search-results">
+            <p role="status">{t("workspaceFoundCells")}: {matches.length}{matches.length>20&&` · ${t("workspaceFirst20")}`}</p>
+            {matches.slice(0,20).map(({task})=><button type="button" key={task.id} onClick={()=>{openTask(task);setQuery("");}}><bdi>{task.code}</bdi><span dir="auto">{task.name}</span><span aria-hidden="true">›</span></button>)}
+          </div>}
 
           {/* ---------------------------------
               WBS Table Header

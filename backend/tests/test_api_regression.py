@@ -46,6 +46,12 @@ class APIRegressionTests(unittest.TestCase):
         cls.client = TestClient(app)
         cls.client.__enter__()
         cls.addClassCleanup(cls.client.__exit__, None, None, None)
+        from auth_routes import create_account
+        create_account("regression-admin", "Regression administrator", "temporary-test-password")
+        login = cls.client.post("/api/auth/login", json={"username":"regression-admin", "password":"temporary-test-password"})
+        if login.status_code != 200:
+            raise RuntimeError(f"Regression login failed: {login.status_code}")
+
 
     def request(self, method, path, data=None, status=200):
         kwargs = {"json": data} if data is not None else {}
@@ -870,7 +876,8 @@ class APIRegressionTests(unittest.TestCase):
             engine = db.get_bind()
         selects = []
         def count_select(conn, cursor, statement, params, context, executemany):
-            if statement.lstrip().upper().startswith("SELECT"):
+            # Measure domain/WBS reads separately from the one fixed authentication lookup.
+            if statement.lstrip().upper().startswith("SELECT") and "user_sessions" not in statement.lower():
                 selects.append(statement)
         event.listen(engine, "before_cursor_execute", count_select)
         try:

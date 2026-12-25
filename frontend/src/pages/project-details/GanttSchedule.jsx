@@ -1,3 +1,4 @@
+import { apiFetch } from "../../context/authContext.js";
 import "./GanttSchedule.css";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { clampProgress, fetchNetworkSchedule, progressIssue, scheduleIssue, visibleRows, readScheduleResponse, SCHEDULE_API } from "./utils";
@@ -92,7 +93,7 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(baselineUrl, {signal: controller.signal}).then(readScheduleResponse).then(rows => {
+    apiFetch(baselineUrl, {signal: controller.signal}).then(readScheduleResponse).then(rows => {
       if (!controller.signal.aborted) setBaselineVersions(rows);
     }).catch(err => { if (!controller.signal.aborted) setBaselineError(err.message); });
     return () => controller.abort();
@@ -101,7 +102,7 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
   useEffect(() => {
     if (!baselineVersion) return;
     const controller = new AbortController();
-    fetch(`${baselineUrl}/${baselineVersion}`, {signal: controller.signal}).then(readScheduleResponse).then(row => {
+    apiFetch(`${baselineUrl}/${baselineVersion}`, {signal: controller.signal}).then(readScheduleResponse).then(row => {
       if (!controller.signal.aborted) {setBaseline(row); setBaselineError("");}
     }).catch(err => {if (!controller.signal.aborted) setBaselineError(err.message);});
     return () => controller.abort();

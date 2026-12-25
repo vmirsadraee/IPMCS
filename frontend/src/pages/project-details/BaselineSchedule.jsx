@@ -1,3 +1,4 @@
+import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useState } from "react";
 import { readScheduleResponse, SCHEDULE_API } from "./utils";
 import "./BaselineSchedule.css";
@@ -124,7 +125,7 @@ export default function BaselineSchedule({ projectId, t }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(url, { signal: controller.signal }).then(readScheduleResponse).then(rows => {
+    apiFetch(url, { signal: controller.signal }).then(readScheduleResponse).then(rows => {
       if (!controller.signal.aborted) {
         setVersions(rows);
         setSelected(old => rows.some(row => row.version === old) ? old : rows[0]?.version ?? null);
@@ -137,7 +138,7 @@ export default function BaselineSchedule({ projectId, t }) {
   useEffect(() => {
     if (selected == null) return;
     const controller = new AbortController();
-    fetch(`${url}/${selected}`, { signal: controller.signal }).then(readScheduleResponse).then(data => {
+    apiFetch(`${url}/${selected}`, { signal: controller.signal }).then(readScheduleResponse).then(data => {
       if (!controller.signal.aborted) { setDetail(data); setDetailError(""); }
     }).catch(error => { if (!controller.signal.aborted) setDetailError(error.message); });
     return () => controller.abort();
@@ -146,7 +147,7 @@ export default function BaselineSchedule({ projectId, t }) {
   async function preview() {
     setBusy("preview"); setReview(null); setAcknowledged(false); setActionError(""); setNotice("");
     try {
-      setReview(await readScheduleResponse(await fetch(`${url}/preview?source=${source}`)));
+      setReview(await readScheduleResponse(await apiFetch(`${url}/preview?source=${source}`)));
     } catch (error) {
       setActionError(error.message);
     } finally { setBusy(""); }
@@ -157,7 +158,7 @@ export default function BaselineSchedule({ projectId, t }) {
     if (review?.status !== "ready" || !acknowledged || !title.trim() || !reason.trim() || busy) return;
     setBusy("accept"); setActionError(""); setNotice("");
     try {
-      const row = await readScheduleResponse(await fetch(url, {
+      const row = await readScheduleResponse(await apiFetch(url, {
         method: "POST", headers: {"Content-Type": "application/json"},
         body: JSON.stringify({source, title: title.trim(), reason: reason.trim(),
           expected_digest: review.digest, expected_latest_version: review.latest_version}),

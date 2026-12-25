@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { apiFetch } from "../../context/authContext.js";
+import { useEffect, useRef, useState } from "react";
 import { SCHEDULE_API } from "./utils";
+import { formatDecimal } from "./workspaceModel";
 import "./ResourceCostSection.css";
 
 const emptyResource = { code: "", name: "", category: "labor", unit: "" };
@@ -7,13 +9,7 @@ const emptyPlan = { resource_id: "", quantity: "", rate: "" };
 const emptyUsage = { reference: "", usage_date: "", quantity: "", rate: "", note: "" };
 const categories = ["labor", "equipment", "material", "subcontract", "other"];
 
-// Decimal strings from the API retain exact precision even above JS's safe integer range.
-function formatted(value) {
-  if (value == null) return "—";
-  const [whole, fraction] = String(value).split(".");
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (fraction ? "." + fraction : "");
-}
-const number = value => <bdi>{formatted(value)}</bdi>;
+const number = value => <bdi>{formatDecimal(value)}</bdi>;
 const name = row => row ? `${row.code} · ${row.name}` : "—";
 
 async function readResourceResponse(response) {
@@ -93,7 +89,7 @@ function CostBudgetView({ projectId, t }) {
   const [leaf,setLeaf] = useState(null);
   useEffect(()=>{
     const abort = new AbortController();
-    fetch(url,{signal:abort.signal}).then(readResourceResponse).then(rows=>{
+    apiFetch(url,{signal:abort.signal}).then(readResourceResponse).then(rows=>{
       if(!abort.signal.aborted){setVersions(rows);setVersion(v=>rows.some(r=>String(r.version)===v)?v:String(rows[0]?.version??""));}
     }).catch(err=>{if(!abort.signal.aborted)setError(err.message);});
     return ()=>abort.abort();
@@ -101,14 +97,14 @@ function CostBudgetView({ projectId, t }) {
   useEffect(()=>{
     if(!version)return;
     const abort = new AbortController();
-    fetch(`${url}/${version}`,{signal:abort.signal}).then(readResourceResponse).then(row=>{
+    apiFetch(`${url}/${version}`,{signal:abort.signal}).then(readResourceResponse).then(row=>{
       if(!abort.signal.aborted)setDetail(row);
     }).catch(err=>{if(!abort.signal.aborted)setError(err.message);});
     return ()=>abort.abort();
   },[url,version,refresh]);
   async function review(){
     setBusy(true);setError("");setPreview(null);setPartial(false);
-    try {setPreview(await readResourceResponse(await fetch(url+"/preview")));}
+    try {setPreview(await readResourceResponse(await apiFetch(url+"/preview")));}
     catch(err){setError(err.message);}
     finally{setBusy(false);}
   }
@@ -117,7 +113,7 @@ function CostBudgetView({ projectId, t }) {
     if(busy||!preview?.digest||!window.confirm(t("budgetConfirm")))return;
     setBusy(true);setError("");
     try {
-      const row=await readResourceResponse(await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},
+      const row=await readResourceResponse(await apiFetch(url,{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({title,reason,allow_partial:partial,expected_digest:preview.digest,expected_latest_version:preview.latest_version})}));
       setPreview(null);setTitle("");setReason("");setPartial(false);setDetail(null);
       setVersion(String(row.version));setParent(null);setLeaf(null);setRefresh(n=>n+1);
@@ -209,10 +205,9 @@ function CostBudgetView({ projectId, t }) {
   </>;
 }
 
-export default function ResourceCostSection({ projectId, mode, t }) {
+export default function ResourceCostSection({ projectId, mode, t, costTab, setCostTab }) {
   const url = `${SCHEDULE_API}/projects/${projectId}/resources`;
   const [data,setData] = useState(null);
-  const [costTab,setCostTab] = useState("live");
   const [error,setError] = useState("");
   const [notice,setNotice] = useState("");
   const [busy,setBusy] = useState(false);
@@ -224,6 +219,10 @@ export default function ResourceCostSection({ projectId, mode, t }) {
   const [planDraft,setPlanDraft] = useState(emptyPlan);
   const [editingPlan,setEditingPlan] = useState(null);
   const [usagePlan,setUsagePlan] = useState(null);
+  const usageAnchor=useRef(null);
+  const allocationAnchor=useRef(null);
+  const focusAnchor=useRef(null);
+  const [focusRequest,setFocusRequest]=useState(0);
   const [usageDraft,setUsageDraft] = useState(emptyUsage);
   const [voidId,setVoidId] = useState(null);
   const [history,setHistory] = useState(null);
@@ -232,7 +231,7 @@ export default function ResourceCostSection({ projectId, mode, t }) {
   const [voidReason,setVoidReason] = useState("");
   useEffect(()=>{
     const abort = new AbortController();
-    fetch(url,{signal:abort.signal}).then(readResourceResponse).then(result=>{
+    apiFetch(url,{signal:abort.signal}).then(readResourceResponse).then(result=>{
       if(!abort.signal.aborted) {setData(result);setError("");}
     }).catch(err=>{if(!abort.signal.aborted)setError(err.message);});
     return ()=>abort.abort();
@@ -240,17 +239,31 @@ export default function ResourceCostSection({ projectId, mode, t }) {
   useEffect(()=>{
     if(usagePlan==null || mode!=="resources") return;
     const abort = new AbortController();
-    fetch(`${url}/plans/${usagePlan}/usage?offset=${historyOffset}&limit=50`,{signal:abort.signal})
+    apiFetch(`${url}/plans/${usagePlan}/usage?offset=${historyOffset}&limit=50`,{signal:abort.signal})
       .then(readResourceResponse).then(result=>{
         if(!abort.signal.aborted){setHistory({...result,planId:usagePlan});setHistoryError("");}
       }).catch(err=>{if(!abort.signal.aborted)setHistoryError(err.message);});
     return ()=>abort.abort();
   },[url,usagePlan,historyOffset,refresh,mode]);
+  useEffect(()=>{
+    if(!focusRequest)return;
+    const node=focusAnchor.current?.current;
+    if(!node)return;
+    const frame=requestAnimationFrame(()=>{
+      node.scrollIntoView({block:"start",behavior:"instant"});
+      node.focus({preventScroll:true});
+    });
+    return ()=>cancelAnimationFrame(frame);
+  },[focusRequest]);
+  function reveal(anchor){
+    focusAnchor.current=anchor;
+    setFocusRequest(n=>n+1);
+  }
   async function write(method,path,body,after) {
     if(busy)return;
     setBusy(true);setError("");setNotice("");
     try {
-      await readResourceResponse(await fetch(url+path,{method,headers:{"Content-Type":"application/json"},
+      await readResourceResponse(await apiFetch(url+path,{method,headers:{"Content-Type":"application/json"},
         body:body==null?undefined:JSON.stringify(body)}));
       after?.();
       setNotice(t("resourceSaved"));
@@ -264,7 +277,7 @@ export default function ResourceCostSection({ projectId, mode, t }) {
   }
   function selectUsage(p) {
     if(usagePlan!==p.id || historyOffset!==0) setHistory(null);
-    setUsagePlan(p.id);setHistoryOffset(0);setHistoryError("");setUsageDraft({...emptyUsage,usage_date:data.data_date,rate:p.rate});setVoidId(null);
+    setUsagePlan(p.id);setHistoryOffset(0);setHistoryError("");setUsageDraft({...emptyUsage,usage_date:data.data_date,rate:p.rate});setVoidId(null);reveal(usageAnchor);
   }
   const chosenTask = data?.cells.find(c=>String(c.task_id)===taskId && c.execution_leaf);
   const resourceById = new Map((data?.resources??[]).map(r=>[r.id,r]));
@@ -289,13 +302,13 @@ export default function ResourceCostSection({ projectId, mode, t }) {
             value={currency??data.currency??"IRR"} disabled={busy||data.currency_locked}
             onChange={e=>setCurrency(e.target.value.toUpperCase())}/></label>
           {!data.currency_locked && <button className="resource-primary" disabled={busy} type="submit">{t("resourceSaveCurrency")}</button>}
-          <button type="button" disabled={busy} onClick={()=>{setData(null);setError("");setNotice("");setRefresh(n=>n+1);}}>{t("baselineRefresh")}</button>
+          {(mode!=="costs"||costTab!=="budget")&&<button type="button" disabled={busy} onClick={()=>{setData(null);setError("");setNotice("");setRefresh(n=>n+1);}}>{t("baselineRefresh")}</button>}
           {data.currency_locked && <small>{t("resourceCurrencyLocked")}</small>}
         </form>
       </div>
       {!data.currency ? <p className="resource-warning">{t("resourceCurrencyRequired")}</p> : mode==="costs" ?
         <>
-        <div className="resource-controls" aria-label={t("costs")}>
+        <div className="resource-controls resource-cost-mode" role="group" aria-label={t("costs")}>
           <button type="button" aria-pressed={costTab==="live"} className={costTab==="live"?"resource-primary":""} onClick={()=>setCostTab("live")}>{t("budgetLiveCosts")}</button>
           <button type="button" aria-pressed={costTab==="budget"} className={costTab==="budget"?"resource-primary":""} onClick={()=>setCostTab("budget")}>{t("budgetVersion")}</button>
         </div>
@@ -325,7 +338,7 @@ export default function ResourceCostSection({ projectId, mode, t }) {
           <div key="actions" className="resource-actions"><button type="button" disabled={busy} onClick={()=>{setEditingResource(r.id);setCatalogDraft({code:r.code,name:r.name,category:r.category,unit:r.unit});}}>{t("edit")}</button>
           <button type="button" disabled={busy||resourceIsAssigned(r.id)} onClick={()=>remove(`/catalog/${r.id}`,()=>{setEditingResource(null);setCatalogDraft(emptyResource);})}>{t("delete")}</button></div>
         ]}))}/>
-      <h3>{t("resourceAllocation")}</h3>
+      <h3 ref={allocationAnchor} tabIndex={-1}>{t("resourceAllocation")}</h3>
       <div className="resource-controls"><label>{t("scheduleActivity")}<select value={chosenTask?taskId:""} onChange={e=>changeTask(e.target.value)}>
         <option value="">{t("resourceSelectCell")}</option>
         {data.cells.filter(c=>c.execution_leaf).map(c=><option key={c.task_id} value={c.task_id}>{name(c)}</option>)}
@@ -349,13 +362,13 @@ export default function ResourceCostSection({ projectId, mode, t }) {
         <Table label={t("resourceAllocation")} columns={["resourceName","resourceUnit","resourcePlanQuantity","resourcePlanRate","resourceActualQuantity","resourcePlanCost","resourceActualCost","resourceActions"].map(t)}
           rows={plans.map(p=>({id:p.id,cells:[
             <bdi key="resource">{name(resourceById.get(p.resource_id))}</bdi>,resourceById.get(p.resource_id)?.unit,number(p.quantity),number(p.rate),number(p.actual_quantity),number(p.planned_cost),number(p.actual_cost),
-            <div key="actions" className="resource-actions"><button type="button" disabled={busy} onClick={()=>{setEditingPlan(p.id);setPlanDraft({resource_id:String(p.resource_id),quantity:p.quantity,rate:p.rate});}}>{t("edit")}</button>
+            <div key="actions" className="resource-actions"><button type="button" disabled={busy} onClick={()=>{setEditingPlan(p.id);setPlanDraft({resource_id:String(p.resource_id),quantity:p.quantity,rate:p.rate});reveal(allocationAnchor);}}>{t("edit")}</button>
               <button type="button" disabled={busy} onClick={()=>selectUsage(p)}>{t("resourceUsage")}</button>
               <button type="button" disabled={busy||p.usage_count>0} onClick={()=>remove(`/plans/${p.id}`,()=>{setEditingPlan(null);setPlanDraft(emptyPlan);setUsagePlan(null);})}>{t("delete")}</button></div>,
           ]}))}/>
       </>}
       {activePlan && <>
-        <h3>{t("resourceUsage")} · <bdi>{name(assignedResource)}</bdi></h3>
+        <h3 ref={usageAnchor} tabIndex={-1}>{t("resourceUsage")} · <bdi>{name(assignedResource)}</bdi></h3>
         <form className="resource-form" onSubmit={e=>{
           e.preventDefault();write("POST",`/plans/${activePlan.id}/usage`,usageDraft,()=>{setHistory(null);setHistoryOffset(0);setUsageDraft({...emptyUsage,usage_date:data.data_date,rate:activePlan.rate});});
         }}><fieldset disabled={busy}>

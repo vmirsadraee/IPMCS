@@ -1,5 +1,7 @@
+import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readScheduleResponse, SCHEDULE_API } from "./utils";
+import { scenarioInputs, forecastVersion } from "./workspaceModel";
 import "./ForecastSchedule.css";
 import "./CellularVariance.css";
 
@@ -9,17 +11,9 @@ const estimateIssues = new Set(["remaining_required", "release_required", "missi
 const networkIssues = new Set(["invalid_hierarchy", "empty_summary", "invalid_duration", "missing_duration",
   "invalid_dependency", "unsupported_summary_relation", "network_cycle", "stored_plan_conflict", "calendar_overflow"]);
 
-function scenarioInputs(edits) {
-  return Object.entries(edits).flatMap(([id, fields]) => {
-    const input = { task_id: Number(id) };
-    if (fields.remaining !== "" && fields.remaining != null) input.remaining_days = Number(fields.remaining);
-    if (fields.release) input.not_before = fields.release;
-    return Object.keys(input).length > 1 ? [input] : [];
-  });
-}
 
 async function preview(projectId, version, inputs, signal, projectRelease = "", analyze = false) {
-  return readScheduleResponse(await fetch(`${endpoint(projectId)}/schedule-forecast`, {
+  return readScheduleResponse(await apiFetch(`${endpoint(projectId)}/schedule-forecast`, {
     method: "POST", headers: { "Content-Type": "application/json" }, signal,
     body: JSON.stringify({ baseline_version: version ? Number(version) : null, project_not_before: projectRelease || null, inputs, analyze_sensitivity: analyze }),
   }));
@@ -75,12 +69,15 @@ function Sensitivity({ t, result }) {
   </section>;
 }
 
-export default function ForecastSchedule({ projectId, t }) {
+export default function ForecastSchedule({ projectId, t, draft, setDraft }) {
   const [versions, setVersions] = useState([]);
-  const [selected, setSelected] = useState("");
   const [result, setResult] = useState(null);
-  const [edits, setEdits] = useState({});
-  const [projectRelease, setProjectRelease] = useState("");
+  const {selected,edits,projectRelease}=draft;
+  const initialDraft=useRef(draft);
+  // Only transient assumptions are retained in ProjectWorkspace; every result is re-read.
+  const setSelected=value=>setDraft(old=>({...old,selected:value}));
+  const setEdits=update=>setDraft(old=>({...old,edits:typeof update==="function"?update(old.edits):update}));
+  const setProjectRelease=value=>setDraft(old=>({...old,projectRelease:value}));
   const [dirty, setDirty] = useState(false);
   const [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(true);
@@ -92,12 +89,25 @@ export default function ForecastSchedule({ projectId, t }) {
     controller.current = abort;
     async function initial() {
       try {
-        const list = await readScheduleResponse(await fetch(`${endpoint(projectId)}/schedule-baselines`, {signal: abort.signal}));
+        const list = await readScheduleResponse(await apiFetch(`${endpoint(projectId)}/schedule-baselines`, {signal: abort.signal}));
         if (abort.signal.aborted) return;
-        const version = list[0]?.version ? String(list[0].version) : "";
-        setVersions(list); setSelected(version);
-        const data = await preview(projectId, version, [], abort.signal);
-        if (!abort.signal.aborted) setResult(data);
+        const saved=initialDraft.current;
+        const version=forecastVersion(saved.selected,list);
+        setVersions(list);
+        setDraft(old=>({...old,selected:version}));
+        let data;
+        try {
+          data=await preview(projectId,version,scenarioInputs(saved.edits),abort.signal,saved.projectRelease);
+        } catch (err) {
+          if(abort.signal.aborted) return;
+          // A stale estimate must remain editable. Load the empty scenario for its activity rows.
+          data=await preview(projectId,version,[],abort.signal);
+          if(!abort.signal.aborted){setDirty(true);setError(err.message);}
+        }
+        if (!abort.signal.aborted) {
+          setResult(data);
+          if(data.issues.some(issue=>estimateIssues.has(issue.code)))setFilter("inputs");
+        }
       } catch (err) {
         if (!abort.signal.aborted) setError(err.message);
       } finally {
@@ -106,7 +116,7 @@ export default function ForecastSchedule({ projectId, t }) {
     }
     initial();
     return () => controller.current?.abort();
-  }, [projectId]);
+  }, [projectId,setDraft]);
 
   function edit(taskId, key, value) {
     setEdits(old => ({ ...old, [taskId]: { ...old[taskId], [key]: value } }));
@@ -124,7 +134,8 @@ export default function ForecastSchedule({ projectId, t }) {
       const data = await preview(projectId, selected, reset ? [] : scenarioInputs(edits), abort.signal, reset ? "" : projectRelease, analyze);
       if (!abort.signal.aborted) {
         setResult(data); setDirty(false);
-        if (filter === "critical" && data.status !== "ready") setFilter("all");
+        if (reset || (filter === "critical" && data.status !== "ready")) setFilter(data.issues.some(issue=>estimateIssues.has(issue.code))?"inputs":"all");
+        else if(filter==="inputs" && !data.issues.some(issue=>estimateIssues.has(issue.code))) setFilter("all");
       }
     } catch (err) {
       if (!abort.signal.aborted) setError(err.message);
@@ -152,10 +163,11 @@ export default function ForecastSchedule({ projectId, t }) {
   ];
   return <div className="forecast-panel">
     <p className="schedule-note">{t("forecastMethod")}</p>
+    <p className="schedule-note">{t("forecastDraftRetention")}</p>
     <form onSubmit={event => {event.preventDefault(); calculate();}}>
       <div className="forecast-controls">
         <label>{t("baselineVersion")}
-          <select value={selected} disabled={busy} onChange={event => {setSelected(event.target.value); setDirty(true); if (filter === "critical") setFilter("all");}}>
+          <select value={selected??""} disabled={busy} onChange={event => {setSelected(event.target.value); setDirty(true); if (filter === "critical") setFilter("all");}}>
             <option value="">{t("forecastNoBaseline")}</option>
             {versions.map(row => <option key={row.version} value={row.version}>V{row.version} · {row.title}</option>)}
           </select>

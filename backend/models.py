@@ -880,3 +880,26 @@ class ProjectCostBaseline(Base):
         UniqueConstraint("project_id", "version", name="uq_project_cost_baseline_version"),
         CheckConstraint("version >= 1", name="ck_project_cost_baseline_version"),
     )
+
+
+# =========================================
+# Local administrator accounts and sessions
+# =========================================
+
+class UserAccount(Base):
+    __tablename__ = "user_accounts"
+
+    id = Column(Integer, primary_key=True)
+    username = Column(String(64), unique=True, nullable=False)
+    display_name = Column(String(120), nullable=False)
+    password_hash = Column(String(256), nullable=False)
+    failed_attempts = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    locked_until = Column(BigInteger, nullable=False, default=0, server_default=text("0"))
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    token_hash = Column(String(64), primary_key=True)
+    user_id = Column(Integer, ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    expires_at = Column(BigInteger, nullable=False, index=True)

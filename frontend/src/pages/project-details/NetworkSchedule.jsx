@@ -1,3 +1,4 @@
+import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useMemo, useState } from "react";
 import {
   visibleRows, SCHEDULE_API as API, readScheduleResponse as readResponse,
@@ -64,7 +65,7 @@ export default function NetworkSchedule({ t, tasks, projectId, expandedTasks, to
     setError("");
     let saved = false;
     try {
-      await readResponse(await fetch(`${API}${path}`, {
+      await readResponse(await apiFetch(`${API}${path}`, {
         method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
       }));
       saved = true;

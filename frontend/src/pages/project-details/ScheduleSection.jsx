@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { progressIssue, scheduleIssue, visibleRows } from "./utils";
 import NetworkSchedule from "./NetworkSchedule";
 import GanttSchedule from "./GanttSchedule";
@@ -28,9 +28,8 @@ function ScheduleDay({ stored, calculated, plannedDate, referenceDate, t }) {
 }
 
 export default function ScheduleSection({
-  t, tasks, referenceDate, expandedTasks, toggleTask, projectId, onChanged,
+  t, tasks, referenceDate, expandedTasks, toggleTask, projectId, onChanged, mode, setMode, forecastDraft, setForecastDraft,
 }) {
-  const [mode, setMode] = useState("recorded");
   const rows = useMemo(
     () => visibleRows(tasks, expandedTasks),
     [tasks, expandedTasks],
@@ -75,7 +74,7 @@ export default function ScheduleSection({
       ) : mode === "curve" ? (
         <ProgressCurve key={projectId} {...{t, projectId}} />
       ) : mode === "forecast" ? (
-        <ForecastSchedule key={projectId} {...{t, projectId}} />
+        <ForecastSchedule key={projectId} {...{t, projectId}} draft={forecastDraft} setDraft={setForecastDraft}/>
       ) : mode === "variance" ? (
         <CellularVariance key={projectId} {...{t, projectId}} />
       ) : <>
