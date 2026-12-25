@@ -42,6 +42,269 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
+### Local release readiness and verified recovery --- 2026-12-25
+
+The user confirmed the previous workspace/visual polish on the actual
+installation. This milestone focuses on a controlled local pilot release,
+not further feature expansion or public hosting.
+
+- `backend/database_admin.py status` selects the backend database
+  independently of CWD (or the explicit absolute `IPMCS_DB_PATH`),
+  reads SQLite integrity, foreign keys, current/expected revision and
+  required model tables/columns. `serve` refuses invalid/missing/outdated
+  databases and starts the checked DB on localhost. No automatic live
+  migration or replacement.
+- `backup` uses the SQLite online backup API and stages/checks before
+  publication; default destination outside Git in `ipmcs-backups`.
+  `restore-copy` creates a new checked recovery file only, revoking login
+  sessions in the copy but retaining original accounts/history/projects.
+  Existing files and SQLite sidecars cannot be overwritten. Older readable
+  backups may be preserved but are flagged not ready. Backups are not
+  encrypted or automatically rotated; Windows ACLs and off-device backup
+  policy remain operator responsibilities.
+- Explicit `init` refuses existing files, creates a staged base schema
+  and runs all ten actual migrations to head. The existing relative CWD
+  behavior of direct imports and historical external scripts remains for
+  compatibility; use the checked launcher. The account CLI selects the
+  canonical database when invoked directly and refuses missing files.
+- Runtime/test direct dependencies recorded in `backend/requirements.txt`;
+  do not needlessly upgrade an existing working environment. Clean Python
+  3.12 venv install, pip check and direct dependency imports passed.
+- `tools/check-release.sh` runs all four independent backend suites,
+  frontend unit tests/lint/build and Git whitespace checks if applicable.
+  The new lifecycle suite tests a real freshly migrated temporary DB,
+  nested WBS, CPM, immutable schedule/budget baselines, quantity-driven
+  progress (64%), forecast, budget 3000/current plan 3200/actual 2000,
+  report and Excel, viewer grant/denial/revocation, WAL backup excluding
+  an uncommitted change, and restored report/re-login after invalidating
+  copied sessions. It checks overwrite/missing/corruption refusal and
+  starts/stops the explicit-path launcher over real local HTTP.
+- Verification: 33 API regression + 6 auth + 4 access + 4 release groups
+  passed (including 98 direct cross-account checks and 21 viewer write
+  denials); 20 frontend tests passed, production build successful,
+  lint 0 errors and the same six prior warnings. All test databases are
+  independently allocated temporary files. Actual installation status and
+  backup verification are the remaining user checks. No new migration,
+  calculation/interface change, live database modification or remote push.
+- See `docs/OPERATIONS.md` for install, backup, recovery rehearsal, safe
+  startup commands and the local pilot scope. Public/network deployment,
+  capacity/security audit and organizational rollout remain distinct future
+  work; tests alone are not production security certification.
+
+### Workspace polish and operational dashboard --- 2026-12-25
+
+Frontend-only usability milestone on top of the account-lifecycle patch.
+No database migration, new npm/Python dependency, permission change,
+API contract change, or change to scheduling/progress/cost calculations.
+
+- Dashboard: clickable status totals and normalized project search.
+  The selected visible project loads a single existing management-report
+  endpoint, not one request per project. It shows live physical progress,
+  frozen-weight baseline comparison, planned finish comparison, recorded
+  resource costs, approved budget and allocation coverage. Missing values
+  remain unknown; partial costs are explicitly marked. The selected
+  project is reset to a visible match after filtering or access changes.
+  Refresh and window focus reload the allowed project list and preview.
+- WBS: code/name and status/execution/data-review filters operate on the
+  actual hierarchy with ancestor context and retain open editors/forms.
+  The filters do not alter project totals, weights, dates or statuses.
+  The original expanded branches are preserved; matching paths open
+  during filtering. A data-review filter uses API progress/schedule
+  validation states rather than inferring status from a percentage.
+- Compact navigation preference is local to the browser. The desktop
+  project tabs remain visible during scrolling. Non-overview views
+  show a compact live progress, execution-cell and root-weight strip.
+- Gantt: jump to today's UTC calendar date (when inside the actual
+  calendar domain) or the selected visible activity's start. No
+  artificial conversion from relative working days or extension of
+  the schedule domain. A teal line identifies today.
+- Reports: long exact decimal strings stay on one line with local
+  scrolling on screens; printing retains the existing print rules.
+- Route-level lazy loading reduces the primary production JavaScript
+  from 531.60 kB to 339.45 kB (uncompressed; about 36%). CSS is loaded
+  in the original order to preserve the established workspace overrides.
+
+Validation in isolated working copies: 20/20 frontend unit tests;
+Vite production build successful; lint 0 errors and the same six
+existing warnings. Backend regression/auth/access suites: 33 + 6 + 4
+groups passed, including 98 cross-account direct route checks and 21
+viewer write denials. Temporary SQLite only. Real-browser visual and
+functional review on the user's actual installation remains required
+because this environment does not have a usable Chromium executable.
+
+### Account lifecycle and security history --- 2026-12-25
+
+The user confirmed that the integrated Excel and browser PDF outputs work
+and asked to complete practical user management before final polish.
+Existing project-level roles (owner, manager, member with approval,
+editor, viewer), global administrator, and all project authorization
+rules remain unchanged.
+
+- Every signed-in user can open **My account** from the header, correct
+  their display name, and change their password using the current password
+  and a new 12–256 character password. A successful password change
+  terminates the current server session and requires sign-in again.
+  Wrong current-password attempts use the existing bounded lockout
+  counters; the old session is not mistaken for an expired session.
+  Account IDs, usernames and role are not editable by this endpoint.
+- Global administrators can search ordinary accounts and open Account
+  details & access. View active/inactive state, temporary login lock,
+  whether a nonexpired session exists (not online presence), and all
+  explicit memberships. Edit display names, unlock login, force sign-out,
+  assign/change/revoke project permissions either user-first or
+  project-first. Existing create, password reset and activate/deactivate
+  actions remain. Admin-only account details and history revalidate the
+  session in the same DB transaction. A logout revokes the session, not
+  the account; the user may sign in again. Account deactivation retains
+  ownership, memberships and project/history records.
+- Additive migration `35e9c7a2d8b1` on top of `6c2f91b8e4a0` adds
+  `account_audit_events` only. Transactional history records successful
+  account creation, display-name changes, password change/reset, unlock,
+  sign-out by administrator, activation/deactivation, explicit membership
+  grant/change/revoke (including delegated managers and local CLI), and
+  automatic owner membership on project creation. Actor, target, UTC,
+  action and relevant project/role snapshots are retained. The API offers
+  administrator-only, bounded cursor pagination and exact target filtering.
+  No password, hash, token, or request body is stored in this history.
+  Auditing starts at deployment; it is not reconstructed retroactively,
+  does not record ordinary login/logout or project-edit activity, and
+  is not a tamper-proof external compliance log.
+- Global administrator creation/recovery remains a trusted local CLI
+  operation. No self-service role elevation, permanent account deletion,
+  owner reassignment, custom role builder or general organization tree.
+  This is the deliberately complete core workflow for the current
+  project-based access model; enterprise enhancements remain future work.
+- Validated: 33 API regression groups, 6 authentication groups, 4
+  access/permissions groups, 98 cross-account direct route checks and 21
+  viewer write-route denials; 15 frontend tests, production build and
+  lint (six existing warnings, no errors), plus a real Vite proxy smoke
+  for the new account workflow. A migration rehearsal from the preceding
+  DB preserved all 21 existing domain table schemas and rows exactly,
+  including sessions, passwords, WBS and project ownership; SQLite
+  integrity and foreign-key checks passed. New history starts empty.
+  Browser UI verification by the user remains; no live DB or GitHub
+  remote has been changed in this session.
+
+### Integrated management report and Excel / PDF output --- 2026-12-25
+
+The user confirmed that browser user management works, but prefers to
+finish the core application before further specialized refinements.
+This milestone deliberately stops expanding roles and adds reporting.
+
+- Reports is now a bilingual integrated project management report. It
+  reads live cellular progress, recorded dates, the latest accepted
+  schedule baseline and frozen-weight physical variance, current resource
+  allocation/usage costs, the latest immutable cost budget and its
+  matching-scope variance, and coverage diagnostics.
+- The API builds one coherent SQLite read snapshot. Existing cell,
+  variance, and cost-budget engines remain authoritative. The current WBS
+  table can show top-level cells, all levels, or execution cells. Frozen
+  comparison details remain available in the specialized pages and
+  separately in the workbook. Forecast assumptions are temporary and
+  are not presented as saved facts. Missing values are not invented.
+- GET /api/projects/{project_id}/management-report returns the report and
+  its digest. GET /api/projects/{project_id}/management-report/excel
+  only exports the identical reviewed snapshot (409 if the data or latest
+  version changed). Both require the existing project read permission;
+  the workbook is never written to server disk. All text is written as
+  spreadsheet data, not formulas. Currency/quantity values beyond Excel's
+  precision are stored as exact decimal text. Worksheets include Summary,
+  Current WBS, Resources, optional Frozen physical variance and Frozen
+  budget scope, and Notes. English workbook headers, Persian data intact.
+- Print / Save PDF invokes the browser print dialog for the currently
+  visible report level, with navigation/actions removed and repeated
+  table headers. This is native print-to-PDF, not a server-generated PDF.
+  No workbook or PDF is automatically stored in the project's database.
+- No new DB migration; openpyxl==3.1.5 added as a runtime dependency.
+  Use the previous user-management migration head 6c2f91b8e4a0.
+- Tests in isolated temporary databases: 33 API regression groups,
+  5 authentication groups, 3 access/permissions groups, 98 cross-account
+  direct route checks, 21 viewer write denials. Workbook open/reconciliation,
+  stale export rejection, blank scope, formula-like names, Persian content,
+  exact large decimals, and viewer/foreign account checks passed.
+  Frontend 15 tests, production build and lint (6 existing warnings,
+  no errors) passed. Vite still warns about the existing large bundle.
+  Real Vite preview proxy login, report API, valid XLSX and cache control
+  passed. Browser visual print-preview/PDF verification remains for the
+  user. No live database or remote repository was changed.
+- Next: verify on DEMO-RESERVOIR-01, then focus on final usability and
+  integrated release checks rather than new specialized feature expansion.
+
+### Browser account management and delegated project permissions --- 2026-12-25
+
+The user confirmed the multi-user milestone, including practical grant/revoke
+and hard refresh in independent browser profiles, and pushed `e475ea9`.
+This milestone builds on that checkpoint and removes the normal need for CLI
+account and project-access operations.
+
+- Administrators see a bilingual **User management** navigation item. The
+  panel creates ordinary accounts, resets their passwords, activates or
+  deactivates them, and selects a project to administer membership.
+  Deactivation revokes all sessions and prevents login, but preserves
+  memberships and historical records. Reactivation requires a fresh login.
+  Password reset preserves roles and invalidates prior sessions. Global
+  administrator creation/reset is still a trusted local CLI operation;
+  the panel cannot modify or disable global administrators. No account
+  deletion, privilege escalation, or public signup.
+- Project-level roles are separate from system roles. The API permission
+  matrix in `access_service.py` is authoritative:
+  - Administrator: full global access.
+  - Owner: full access to the project, including delete subject to the
+    existing baseline/resource history protections.
+  - Manager: read, edit and approve baselines/budgets, plus scoped
+    administration of editor/viewer membership; no project deletion.
+  - Member (label **Editor + approval**): existing prior grant, unchanged.
+    Can edit and approve, cannot manage memberships or delete projects.
+  - Editor: edit plans and execution data, cannot approve baseline/budget
+    versions or manage access.
+  - Viewer: read-only on the assigned project (including read-only forecast).
+  Owners and managers may grant/revoke only editor/viewer roles using an
+  exact existing active member username. Only global administrators may
+  assign manager or editor-with-approval; owners cannot be revoked. A
+  manager may be assigned multiple projects, but cannot administer other
+  projects, accounts, owners, other managers or approval-level grants.
+  An ordinary account may still create its own projects, regardless of its
+  access on another project. Role editing is limited to these predefined
+  project capabilities; general custom organizational hierarchy and an
+  approval workflow with designated reviewers are future work.
+- Backend management API lives in `user_admin_routes.py`. Account identity
+  and active status are protected, responses never include password hashes
+  or tokens, and validation responses do not echo raw submitted values.
+  Project authorization revalidates the session in the same SQLite snapshot/
+  mutation lock as its scope check; membership changes are serialized.
+  In-flight authorized requests may complete before revocation. Previously
+  displayed data is not remotely erased; future API requests are scoped.
+- Frontend hides unavailable mutation and approval controls in project
+  lists, details, WBS, network, baselines, progress curves, resource and
+  cost screens. Project access is opened from the project header by authorized
+  managers/owners. Focus rechecks project visibility and permissions.
+  Backend authorization, not hidden buttons, protects data.
+- Additive migration `6c2f91b8e4a0` on top of `4f9a2c81d605` adds
+  `is_active` (true for all existing accounts), extends membership check
+  constraint via SQLite table rebuild, and refuses downgrade. Existing
+  members' approval rights and all previous project records are retained.
+  In an isolated migration rehearsal all 21 legacy tables and rows survived
+  (only account status column added), including membership and administrator;
+  SQLite integrity and foreign-key checks passed.
+- Validation: 32 existing regression groups, five authentication groups,
+  three access groups (40 total); 94 foreign-project URL checks rejected,
+  21 viewer ID-scoped write operations rejected plus body-only write
+  probes. Editor approval denied, manager approval of revised schedule
+  and cost budget succeeded. Scoped delegation and privilege-escalation
+  denial, role change on live session, disable/reactivate/reset, validation
+  without password echo, and original rights verified. 15 frontend model
+  tests passed; build successful, six pre-existing lint warnings and a
+  bundle-size warning (main JS just over 500 kB). Real HTTP through Vite
+  proxy verified accounts, scope, role changes and session revocation.
+  Visual and browser interaction acceptance on the user's actual app
+  is still pending (Chromium executable unavailable locally).
+- Limits: no security audit log, account self-service password change,
+  custom role definitions, organization/department tree, separation of
+  duties for approval, password recovery, or release security certification.
+  Account listing only for administrator; assigned managers can test an
+  exact account username while granting. Existing project codes remain
+  globally unique. OS access to the database is a trusted boundary.
+
 ### Multi-user project isolation and extensible project roles --- 2026-12-25
 
 The user confirmed the login/workspace checkpoint was committed and
@@ -1057,13 +1320,14 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-GitHub commit `75ee612` (Improve project workspace and implement
-administrator authentication) is the last confirmed clean pushed
-checkpoint. This access-control patch is based on that checkpoint.
-Apply only after the clean apply-check, stop both services, back up
-SQLite, migrate and verify existing admin plus two distinct member
-accounts. Review the diff, test, then commit and push. The new
-patch has not been applied to the user's repository by this session.
+The last confirmed pushed checkpoint in the conversation is `e475ea9`
+(project isolation). Later UI management, reporting, account lifecycle
+and workspace polish patches are applied and user-confirmed; verify
+actual Git history rather than assuming a commit hash. The current local
+release-readiness patch is incremental on the user-approved workspace
+polish source; prior migration `35e9c7a2d8b1` must be installed. No new
+migration is added. No actual user DB or remote repository was changed in
+this session. Commit preceding reviewed work first if still uncommitted.
 
 ### Git safety rules
 
@@ -1231,29 +1495,20 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Apply and verify the multi-user project-isolation milestone.
-Stop both development servers, back up SQLite, migrate to
-`4f9a2c81d605`, confirm the existing administrator, create two ordinary
-test users, and open independent browser sessions. Verify own-project
-creation, direct URL/API denial, scoped dashboard, explicit sharing
-and revocation, and same-identity session rotation. Run all three
-backend test files and frontend test/build/lint. Commit/push only
-after successful local checks.
-
-Continue with a focused usability and release review: remaining
-project/task input workflows, clear reporting and export requirements,
-consistent labels and errors, and end-to-end testing against the
-reservoir demo. Preserve the cellular architecture and authoritative
-backend calculations. Do not silently overwrite accepted baselines,
-actual dates, or resource ledger records.
-
-When the user defines organizational responsibilities, extend the
-separate membership/permission layer to middle management and
-role-specific edit/approval/view capabilities. Evaluate role-specific
-assignment and audit history before shared production use. Avoid
-premature organizational hierarchy and unnecessary new modules.
-Public holidays, custom calendars, negative lag, zero-duration
-milestones, earned value and resource leveling remain deferred.
+1. Confirm the already user-approved workspace polish and preceding
+   milestones are committed/pushed; verify actual Git history.
+2. Apply the local release-readiness patch only after its check passes.
+   Run `bash tools/check-release.sh`, verify the installed database using
+   `python backend/database_admin.py status`, create a verified backup
+   outside Git, and rehearse recovery into a separate new file (never
+   replace the live database during a test).
+3. Confirm local sign-in and the DEMO project with the checked launcher
+   after stopping any existing backend. Review and commit only intended
+   source files; verify remote status.
+4. Treat the result as a controlled local pilot. Continue with real
+   project acceptance, user feedback and only justified defect fixes.
+   Discuss remote deployment/security and any specialist additions
+   separately instead of expanding scope automatically.
 
 ## 7. Development Direction
 

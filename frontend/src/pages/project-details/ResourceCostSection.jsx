@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "../../context/projectPermissions.js";
 import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useRef, useState } from "react";
 import { SCHEDULE_API } from "./utils";
@@ -73,6 +74,7 @@ function CostView({ data, t }) {
 }
 
 function CostBudgetView({ projectId, t }) {
+  const {approve}=useProjectPermissions();
   const url = `${SCHEDULE_API}/projects/${projectId}/cost-budgets`;
   const [versions,setVersions] = useState(null);
   const [version,setVersion] = useState("");
@@ -153,13 +155,13 @@ function CostBudgetView({ projectId, t }) {
       {preview.snapshot.partial&&<details><summary>{t("budgetIncompleteList")}</summary><ul>
         {[...preview.snapshot.missing_task_ids,...preview.snapshot.placeholder_task_ids].map(id=><li key={id}><bdi>{name(previewNames.get(id))}</bdi></li>)}
       </ul></details>}
-      <form className="resource-form" onSubmit={accept}><fieldset disabled={busy}>
+      {approve?<form className="resource-form" onSubmit={accept}><fieldset disabled={busy}>
         <label>{t("budgetTitle")}<input required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/></label>
         <label>{t("budgetReason")}<input required maxLength={2000} value={reason} onChange={e=>setReason(e.target.value)}/></label>
         {preview.snapshot.partial&&<label className="resource-budget-check"><input type="checkbox" checked={partial} onChange={e=>setPartial(e.target.checked)}/>{t("budgetAllowPartial")}</label>}
         <button type="submit" className="resource-primary" disabled={preview.status!=="ready"||(preview.snapshot.partial&&!partial)}>{t("budgetAccept")}</button>
         <button type="button" onClick={()=>setPreview(null)}>{t("cancel")}</button>
-      </fieldset></form>
+      </fieldset></form>:<p className="access-note">{t("accessApprovalRequired")}</p>}
     </section>}
     {(!versions&&!error||version&&!view&&!error)?<p role="status">{t("networkLoading")}</p>:null}
     {view&&<>
@@ -206,6 +208,7 @@ function CostBudgetView({ projectId, t }) {
 }
 
 export default function ResourceCostSection({ projectId, mode, t, costTab, setCostTab }) {
+  const {edit}=useProjectPermissions();
   const url = `${SCHEDULE_API}/projects/${projectId}/resources`;
   const [data,setData] = useState(null);
   const [error,setError] = useState("");
@@ -299,9 +302,9 @@ export default function ResourceCostSection({ projectId, mode, t, costTab, setCo
       <div className="resource-currency">
         <form className="resource-controls" onSubmit={e=>{e.preventDefault();write("PUT","/settings",{currency:currency??data.currency??"IRR"},()=>setCurrency(null));}}>
           <label>{t("resourceCurrency")}<input dir="ltr" required pattern="[A-Z]{3}" maxLength={3}
-            value={currency??data.currency??"IRR"} disabled={busy||data.currency_locked}
+            value={currency??data.currency??"IRR"} disabled={!edit||busy||data.currency_locked}
             onChange={e=>setCurrency(e.target.value.toUpperCase())}/></label>
-          {!data.currency_locked && <button className="resource-primary" disabled={busy} type="submit">{t("resourceSaveCurrency")}</button>}
+          {edit&&!data.currency_locked && <button className="resource-primary" disabled={busy} type="submit">{t("resourceSaveCurrency")}</button>}
           {(mode!=="costs"||costTab!=="budget")&&<button type="button" disabled={busy} onClick={()=>{setData(null);setError("");setNotice("");setRefresh(n=>n+1);}}>{t("baselineRefresh")}</button>}
           {data.currency_locked && <small>{t("resourceCurrencyLocked")}</small>}
         </form>
@@ -316,7 +319,7 @@ export default function ResourceCostSection({ projectId, mode, t, costTab, setCo
         </> : <>
       <p className="schedule-note">{t("resourceMethod")}</p>
       <h3>{t("resourceCatalog")}</h3>
-      <form className="resource-form" onSubmit={e=>{
+      {edit&&<form className="resource-form" onSubmit={e=>{
         e.preventDefault();write(editingResource?"PUT":"POST",editingResource?`/catalog/${editingResource}`:"/catalog",catalogDraft,
           ()=>{setEditingResource(null);setCatalogDraft(emptyResource);});
       }}>
@@ -332,10 +335,10 @@ export default function ResourceCostSection({ projectId, mode, t, costTab, setCo
           <button className="resource-primary" type="submit">{t(editingResource?"resourceSave":"resourceAdd")}</button>
           {editingResource&&<button type="button" onClick={()=>{setEditingResource(null);setCatalogDraft(emptyResource);}}>{t("cancel")}</button>}
         </fieldset>
-      </form>
+      </form>}
       <Table label={t("resourceCatalog")} columns={["resourceCode","resourceName","resourceCategory","resourceUnit","resourcePlanQuantity","resourceActualQuantity","resourceActions"].map(t)}
         rows={data.resources.map(r=>({id:r.id,cells:[r.code,r.name,t(`resourceType_${r.category}`),r.unit,number(r.planned_quantity),number(r.actual_quantity),
-          <div key="actions" className="resource-actions"><button type="button" disabled={busy} onClick={()=>{setEditingResource(r.id);setCatalogDraft({code:r.code,name:r.name,category:r.category,unit:r.unit});}}>{t("edit")}</button>
+          edit&&<div key="actions" className="resource-actions"><button type="button" disabled={busy} onClick={()=>{setEditingResource(r.id);setCatalogDraft({code:r.code,name:r.name,category:r.category,unit:r.unit});}}>{t("edit")}</button>
           <button type="button" disabled={busy||resourceIsAssigned(r.id)} onClick={()=>remove(`/catalog/${r.id}`,()=>{setEditingResource(null);setCatalogDraft(emptyResource);})}>{t("delete")}</button></div>
         ]}))}/>
       <h3 ref={allocationAnchor} tabIndex={-1}>{t("resourceAllocation")}</h3>
@@ -344,7 +347,7 @@ export default function ResourceCostSection({ projectId, mode, t, costTab, setCo
         {data.cells.filter(c=>c.execution_leaf).map(c=><option key={c.task_id} value={c.task_id}>{name(c)}</option>)}
       </select></label></div>
       {chosenTask && <>
-        <form className="resource-form" onSubmit={e=>{
+        {edit&&<form className="resource-form" onSubmit={e=>{
           e.preventDefault();const payload={quantity:planDraft.quantity,rate:planDraft.rate};
           if(!editingPlan){payload.task_id=chosenTask.task_id;payload.resource_id=Number(planDraft.resource_id);}
           write(editingPlan?"PUT":"POST",editingPlan?`/plans/${editingPlan}`:"/plans",payload,()=>{setEditingPlan(null);setPlanDraft(emptyPlan);});
@@ -358,18 +361,18 @@ export default function ResourceCostSection({ projectId, mode, t, costTab, setCo
           <label>{t("resourcePlanRate")}{rateInput(planDraft,setPlanDraft)}</label>
           <button type="submit" className="resource-primary">{t(editingPlan?"resourceSave":"resourceAllocate")}</button>
           {editingPlan&&<button type="button" onClick={()=>{setEditingPlan(null);setPlanDraft(emptyPlan);}}>{t("cancel")}</button>}
-        </fieldset></form>
+        </fieldset></form>}
         <Table label={t("resourceAllocation")} columns={["resourceName","resourceUnit","resourcePlanQuantity","resourcePlanRate","resourceActualQuantity","resourcePlanCost","resourceActualCost","resourceActions"].map(t)}
           rows={plans.map(p=>({id:p.id,cells:[
             <bdi key="resource">{name(resourceById.get(p.resource_id))}</bdi>,resourceById.get(p.resource_id)?.unit,number(p.quantity),number(p.rate),number(p.actual_quantity),number(p.planned_cost),number(p.actual_cost),
-            <div key="actions" className="resource-actions"><button type="button" disabled={busy} onClick={()=>{setEditingPlan(p.id);setPlanDraft({resource_id:String(p.resource_id),quantity:p.quantity,rate:p.rate});reveal(allocationAnchor);}}>{t("edit")}</button>
+            <div key="actions" className="resource-actions">{edit&&<button type="button" disabled={busy} onClick={()=>{setEditingPlan(p.id);setPlanDraft({resource_id:String(p.resource_id),quantity:p.quantity,rate:p.rate});reveal(allocationAnchor);}}>{t("edit")}</button>}
               <button type="button" disabled={busy} onClick={()=>selectUsage(p)}>{t("resourceUsage")}</button>
-              <button type="button" disabled={busy||p.usage_count>0} onClick={()=>remove(`/plans/${p.id}`,()=>{setEditingPlan(null);setPlanDraft(emptyPlan);setUsagePlan(null);})}>{t("delete")}</button></div>,
+              {edit&&<button type="button" disabled={busy||p.usage_count>0} onClick={()=>remove(`/plans/${p.id}`,()=>{setEditingPlan(null);setPlanDraft(emptyPlan);setUsagePlan(null);})}>{t("delete")}</button>}</div>,
           ]}))}/>
       </>}
       {activePlan && <>
         <h3 ref={usageAnchor} tabIndex={-1}>{t("resourceUsage")} · <bdi>{name(assignedResource)}</bdi></h3>
-        <form className="resource-form" onSubmit={e=>{
+        {edit&&<form className="resource-form" onSubmit={e=>{
           e.preventDefault();write("POST",`/plans/${activePlan.id}/usage`,usageDraft,()=>{setHistory(null);setHistoryOffset(0);setUsageDraft({...emptyUsage,usage_date:data.data_date,rate:activePlan.rate});});
         }}><fieldset disabled={busy}>
           <label>{t("resourceUsageDate")}<input required type="date" dir="ltr" max={data.data_date} value={usageDraft.usage_date} onChange={e=>setUsageDraft({...usageDraft,usage_date:e.target.value})}/></label>
@@ -378,21 +381,21 @@ export default function ResourceCostSection({ projectId, mode, t, costTab, setCo
           <label>{t("resourceActualRate")}{rateInput(usageDraft,setUsageDraft)}</label>
           <label>{t("resourceNote")}<input maxLength={2000} value={usageDraft.note} onChange={e=>setUsageDraft({...usageDraft,note:e.target.value})}/></label>
           <button type="submit" className="resource-primary">{t("resourceRecord")}</button>
-        </fieldset></form>
+        </fieldset></form>}
         {historyError&&<p role="alert" className="task-edit-error">{historyError}</p>}
         {!activeHistory&&!historyError&&<p role="status">{t("networkLoading")}</p>}
         <Table label={t("resourceUsage")} columns={["resourceUsageDate","resourceReference","resourceActualQuantity","resourceActualRate","resourceActualCost","resourceNote","status","resourceActions"].map(t)}
           rows={(activeHistory?.rows??[]).map(u=>({id:u.id,cells:[
             <bdi key="date">{u.usage_date}</bdi>,u.reference,number(u.quantity),number(u.rate),number(u.cost),u.note||"—",
             u.voided_at?<span key="status" className="resource-voided">{t("resourceVoided")} · {u.void_reason}</span>:t("resourceActive"),
-            !u.voided_at&&<button key="void" type="button" disabled={busy} onClick={()=>{setVoidId(u.id);setVoidReason("");}}>{t("resourceVoid")}</button>,
+            edit&&!u.voided_at&&<button key="void" type="button" disabled={busy} onClick={()=>{setVoidId(u.id);setVoidReason("");}}>{t("resourceVoid")}</button>,
           ]}))}/>
         {activeHistory&&<div className="resource-controls">
           <button type="button" disabled={busy||historyOffset===0} onClick={()=>setHistoryOffset(n=>Math.max(0,n-50))}>{t("resourcePrevious")}</button>
           <bdi>{activeHistory.total===0?0:historyOffset+1}–{Math.min(historyOffset+50,activeHistory.total)} / {activeHistory.total}</bdi>
           <button type="button" disabled={busy||historyOffset+50>=activeHistory.total} onClick={()=>setHistoryOffset(n=>n+50)}>{t("resourceNext")}</button>
         </div>}
-        {voidId!=null&&<form className="resource-form" onSubmit={e=>{e.preventDefault();write("POST",`/usage/${voidId}/void`,{reason:voidReason},()=>{setVoidId(null);setVoidReason("");setHistory(null);});}}>
+        {edit&&voidId!=null&&<form className="resource-form" onSubmit={e=>{e.preventDefault();write("POST",`/usage/${voidId}/void`,{reason:voidReason},()=>{setVoidId(null);setVoidReason("");setHistory(null);});}}>
           <fieldset disabled={busy}><label>{t("resourceVoidReason")}<input required maxLength={2000} value={voidReason} onChange={e=>setVoidReason(e.target.value)}/></label>
             <button type="submit" className="resource-primary">{t("resourceVoid")}</button><button type="button" onClick={()=>setVoidId(null)}>{t("cancel")}</button></fieldset>
         </form>}

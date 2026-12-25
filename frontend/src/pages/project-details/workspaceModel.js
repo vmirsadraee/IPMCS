@@ -75,3 +75,37 @@ export function forecastVersion(selected, versions) {
   if(selected===""||versions.some(row=>String(row.version)===selected))return selected;
   return versions[0]?.version?String(versions[0].version):"";
 }
+
+// Presentation filters never change the tree or the server's rollups.
+// One reverse-preorder pass preserves ancestor context, even for deep trees.
+export function filterCellTree(index, query, filter = "all", pinned = []) {
+  const active = Boolean(query.trim()) || filter !== "all";
+  if (!active) return { active, visibleIds:null, matchIds:null, count:index.rows.length };
+  const searchIds = query.trim() ? new Set(findCells(index, query).map(row => row.task.id)) : null;
+  const matchIds = new Set(index.rows.filter(({task}) => {
+    if (searchIds && !searchIds.has(task.id)) return false;
+    if (filter === "execution") return task.cell_type === "leaf" && task.progress_type !== "weighted" && !task.children?.length;
+    if (filter === "review") return (
+      (task.progress_status != null && !["valid","empty"].includes(task.progress_status)) ||
+      ["invalid","incomplete"].includes(task.planned_schedule_status) ||
+      ["invalid","incomplete"].includes(task.actual_schedule_status)
+    );
+    return filter === "all" || task.status === filter;
+  }).map(({task}) => task.id));
+  const visibleIds = new Set([...matchIds,...pinned.filter(id=>index.byId.has(id))]);
+  for(let i=index.rows.length-1;i>=0;i--){
+    const {task,parentId}=index.rows[i];
+    if(visibleIds.has(task.id)&&parentId!=null)visibleIds.add(parentId);
+  }
+  return {active,visibleIds,matchIds,count:matchIds.size};
+}
+
+export function visibleProjects(projects, query, status) {
+  const matches = query.trim() ? new Set(findCells(indexCells(projects),query).map(({task})=>task.id)) : null;
+  return projects.filter(row=>(status==="all"||row.status===status)&&(!matches||matches.has(row.id)))
+    .sort((a,b)=>String(a.code??"").localeCompare(String(b.code??"")));
+}
+
+export function selectedProject(projects, requested) {
+  return projects.find(row=>String(row.id)===String(requested)) ?? projects[0] ?? null;
+}

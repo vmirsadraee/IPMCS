@@ -39,8 +39,8 @@ def create_task_dependency(
     db: Session = Depends(get_db),
     user: Principal = Depends(require_user),
 ):
-    require_task_access(db, user, dependency.predecessor_task_id)
-    require_task_access(db, user, dependency.successor_task_id)
+    require_task_access(db, user, dependency.predecessor_task_id, "edit")
+    require_task_access(db, user, dependency.successor_task_id, "edit")
     # -----------------------------------------
     # Self dependency
     # -----------------------------------------

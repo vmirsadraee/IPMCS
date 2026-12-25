@@ -155,23 +155,7 @@ function Overview({project,overallProgress,totalWeight,progressStatus,topLevelTa
   </div>;
 }
 
-const reportLinks = [
-  ["varianceTitle","workspaceReportVariance","schedule","variance"],
-  ["curveTitle","workspaceReportCurve","schedule","curve"],
-  ["ganttTitle","workspaceReportGantt","schedule","gantt"],
-  ["forecastTitle","workspaceReportForecast","schedule","forecast"],
-  ["budgetVersion","workspaceReportBudget","costs","budget"],
-  ["budgetLiveCosts","workspaceReportCost","costs","live"],
-];
-
 export default function ProjectSummaryTabs(props){
-  const {activeTab,t,switchTab}=props;
-  if(activeTab==="overview")return <Overview {...props}/>;
-  if(activeTab==="reports")return <section className="workspace-reports">
-    <h2>{t("workspaceReports")}</h2>
-    <div className="workspace-report-grid">{reportLinks.map(([label,description,tab,view])=><button type="button" key={label} className="workspace-report-card" onClick={()=>switchTab(tab,view)}>
-      <strong>{t(label)} <span aria-hidden="true">›</span></strong><span>{t(description)}</span>
-    </button>)}</div>
-  </section>;
+  if(props.activeTab==="overview")return <Overview {...props}/>;
   return null;
 }

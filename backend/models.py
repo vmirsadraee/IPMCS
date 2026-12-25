@@ -896,6 +896,7 @@ class UserAccount(Base):
     failed_attempts = Column(Integer, nullable=False, default=0, server_default=text("0"))
     locked_until = Column(BigInteger, nullable=False, default=0, server_default=text("0"))
     role = Column(String(20), nullable=False, default="member", server_default=text("'member'"))
+    is_active = Column(Boolean, nullable=False, default=True, server_default=text("1"))
 
     __table_args__ = (
         CheckConstraint("role IN ('administrator','member')", name="ck_user_account_role"),
@@ -910,7 +911,7 @@ class UserSession(Base):
     expires_at = Column(BigInteger, nullable=False, index=True)
 
 class ProjectMembership(Base):
-    """Project ownership or an explicitly granted full edit membership."""
+    """Project-level permissions independent of global account role."""
     __tablename__ = "project_memberships"
 
     project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
@@ -918,5 +919,24 @@ class ProjectMembership(Base):
     access_level = Column(String(12), nullable=False)
 
     __table_args__ = (
-        CheckConstraint("access_level IN ('owner','member')", name="ck_project_membership_level"),
+        CheckConstraint("access_level IN ('owner','manager','member','editor','viewer')", name="ck_project_membership_level"),
     )
+
+
+class AccountAuditEvent(Base):
+    """Append-only account and explicit membership changes (UTC epoch seconds).
+
+    No FKs: deleting a project must not erase the security history.
+    Never store passwords, hashes, session tokens or arbitrary request bodies.
+    """
+    __tablename__ = "account_audit_events"
+
+    id = Column(Integer, primary_key=True)
+    occurred_at = Column(BigInteger, nullable=False)
+    actor = Column(String(64), nullable=False)
+    action = Column(String(40), nullable=False)
+    target = Column(String(64), nullable=False, index=True)
+    project_id = Column(Integer, nullable=True)
+    project_code = Column(String(50), nullable=True)
+    previous = Column(String(20), nullable=True)
+    current = Column(String(20), nullable=True)

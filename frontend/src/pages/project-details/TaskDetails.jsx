@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "../../context/projectPermissions.js";
 import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useState } from "react";
 import TaskExecutionReports from "../TaskExecutionReports";
@@ -19,6 +20,7 @@ function ExecutionConstraints({
   t,
   onConstraintsChanged,
 }) {
+  const {edit}=useProjectPermissions();
   const [constraints, setConstraints] = useState([]);
   const [constraintType, setConstraintType] = useState("other");
   const [description, setDescription] = useState("");
@@ -237,7 +239,7 @@ function ExecutionConstraints({
         </span>
       </div>
 
-      <form
+      {edit&&<form
         className="execution-constraint-form"
         onSubmit={handleAddConstraint}
       >
@@ -285,7 +287,7 @@ function ExecutionConstraints({
             ? translate("saving", "Saving...")
             : translate("addConstraint", "Add constraint")}
         </button>
-      </form>
+      </form>}
 
       {error && (
         <p className="execution-constraint-error" role="alert">
@@ -337,7 +339,7 @@ function ExecutionConstraints({
                   {constraint.description}
                 </p>
 
-                <button
+                {edit&&<button
                   type="button"
                   className="execution-constraint-toggle"
                   onClick={() => handleToggleStatus(constraint)}
@@ -346,7 +348,7 @@ function ExecutionConstraints({
                   {isResolved
                     ? translate("reopenConstraint", "Reopen")
                     : translate("resolveConstraint", "Mark resolved")}
-                </button>
+                </button>}
               </article>
             );
           })}
@@ -367,6 +369,7 @@ export default function TaskDetails({
   t,
   onConstraintsChanged,
 }) {
+  const {edit}=useProjectPermissions();
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -623,7 +626,7 @@ export default function TaskDetails({
         )}
       </div>
 
-      {!editing ? (
+      {!editing || !edit ? (
         <>
           <div className="task-details-grid">
             <div className="task-detail-item">
@@ -757,7 +760,7 @@ export default function TaskDetails({
             </div>
           </div>
 
-          <button
+          {edit&&<button
             type="button"
             className="project-primary-button"
             onClick={() => {
@@ -766,7 +769,7 @@ export default function TaskDetails({
             }}
           >
             {getTranslation(t, "editTask", "Edit Task")}
-          </button>
+          </button>}
         </>
       ) : (
         <form onSubmit={handleSave} className="task-details-section">
@@ -869,6 +872,7 @@ export default function TaskDetails({
             taskId={task.id}
             t={t}
             readOnly={composite}
+            permissionReadOnly={!edit}
             onReportsChanged={onConstraintsChanged}
           />
         </div>

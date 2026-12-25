@@ -9,7 +9,8 @@ from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from auth_routes import Principal, require_user
+from auth_routes import Principal, require_user, require_current_session
+from account_audit import record_event
 from database import get_db
 from models import (Project, ProjectMembership, Task, TaskDependency, TaskExecutionConstraint,
                     TaskExecutionReport, TaskQuantity)
@@ -54,20 +55,47 @@ def expose_project_level(db, user: Principal, project):
 def grant_owner(db, user: Principal, project):
     db.flush()
     db.add(ProjectMembership(project_id=project.id, user_id=user.id, access_level="owner"))
+    record_event(db, actor=user.username, action="membership_granted", target=user.username, project=project, current="owner")
+
+
+# Existing "member" grants retain their prior edit + approval authority.
+# New editor has no acceptance authority, viewer cannot write, and manager
+# can delegate only lower-level access on their assigned projects.
+PROJECT_PERMISSIONS = {
+    "administrator": frozenset({"read","edit","approve","manage","delete"}),
+    "owner": frozenset({"read","edit","approve","manage","delete"}),
+    "manager": frozenset({"read","edit","approve","manage"}),
+    "member": frozenset({"read","edit","approve"}),
+    "editor": frozenset({"read","edit"}),
+    "viewer": frozenset({"read"}),
+}
+
+
+def require_project_permission(db, user: Principal, project_id: int, permission: str = "read"):
+    level = project_level(db, user, project_id)
+    if permission not in PROJECT_PERMISSIONS.get(level, ()):
+        raise HTTPException(403, "Project permission denied.")
+    return level
 
 
 def require_owned_project(db, user: Principal, project_id: int):
-    if project_level(db, user, project_id) not in {"owner", "administrator"}:
-        raise HTTPException(403, "Only the owner or administrator may delete the project.")
+    require_project_permission(db, user, project_id, "delete")
 
 
-def require_task_access(db, user: Principal, task_id: int):
+def require_task_access(db, user: Principal, task_id: int, permission: str = "read"):
     if user.administrator:
         return
     project_id = db.scalar(select(Task.project_id).where(Task.id == task_id))
     if project_id is None:
         not_found()
-    project_level(db, user, project_id)
+    require_project_permission(db, user, project_id, permission)
+
+
+# Project approvals are explicit operations, not general editing.
+APPROVAL_ROUTES = {
+    "/api/projects/{project_id}/schedule-baselines",
+    "/api/projects/{project_id}/cost-budgets",
+}
 
 
 # Collections with no path identifier must scope their list or validate
@@ -100,31 +128,35 @@ def authorize_domain(request: Request, db: Session = Depends(get_db),
     path = request.scope["route"].path
     write = request.method not in {"GET", "HEAD", "OPTIONS"} and path != "/api/projects/{project_id}/schedule-forecast"
     begin_transaction(db, write)
+    require_current_session(db, request, user)
+    permission = "edit" if write else "read"
+    if request.method == "POST" and path in APPROVAL_ROUTES:
+        permission = "approve"
+    if request.method == "DELETE" and path == "/api/projects/{project_id}":
+        permission = "delete"
     params = request.path_params
     try:
         # Nested resource, budget and baseline routes also verify nested IDs
         # against this same project in their existing domain service.
         if "project_id" in params:
-            project_level(db, user, int(params["project_id"]))
-            if request.method == "DELETE" and path == "/api/projects/{project_id}":
-                require_owned_project(db, user, int(params["project_id"]))
+            require_project_permission(db, user, int(params["project_id"]), permission)
             return
         if "task_id" in params:
-            require_task_access(db, user, int(params["task_id"]))
+            require_task_access(db, user, int(params["task_id"]), permission)
             return
         for key, (model, task_column) in INDIRECT.items():
             if key in params:
                 task_id = db.scalar(select(task_column).where(model.id == int(params[key])))
                 if task_id is None:
                     not_found()
-                require_task_access(db, user, task_id)
+                require_task_access(db, user, task_id, permission)
                 return
         if "dependency_id" in params:
             row = db.get(TaskDependency, int(params["dependency_id"]))
             if row is None:
                 not_found()
-            require_task_access(db, user, row.predecessor_task_id)
-            require_task_access(db, user, row.successor_task_id)
+            require_task_access(db, user, row.predecessor_task_id, permission)
+            require_task_access(db, user, row.successor_task_id, permission)
             return
     except (ValueError, TypeError, OverflowError):
         not_found()

@@ -65,7 +65,7 @@ def create_task_quantity(
     db: Session = Depends(get_db),
     user: Principal = Depends(require_user),
 ):
-    require_task_access(db, user, quantity.task_id)
+    require_task_access(db, user, quantity.task_id, "edit")
     task = (
         db.query(Task)
         .filter(Task.id == quantity.task_id)

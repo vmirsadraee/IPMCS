@@ -24,6 +24,7 @@ class APIRegressionTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="ipmcs_api_test_")
         cls.addClassCleanup(temporary.cleanup)
         os.chdir(temporary.name)
+        os.environ["IPMCS_DB_PATH"] = str(Path(temporary.name) / "ipmcs.db")
         cls.addClassCleanup(os.chdir, original_cwd)
 
         from database import engine, SessionLocal
@@ -66,6 +67,110 @@ class APIRegressionTests(unittest.TestCase):
         return self.request("POST", "/api/tasks", {
             "project_id": project_id, "code": code, "name": code, **fields,
         })
+
+    def test_management_report_excel_consistency_and_scope(self):
+        from datetime import datetime, timezone, timedelta
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from models import ProjectScheduleBaseline, ProjectCostBaseline
+        start = datetime.now(timezone.utc).date() - timedelta(days=20)
+        pid = self.request("POST", "/api/projects", {
+            "code": "REPORT", "name": "=1+1", "start_date": start.isoformat(),
+        })["id"]
+        root = self.task(pid, "ROOT", weight=100)
+        a = self.request("POST", "/api/tasks", {
+            "project_id": pid, "parent_task_id": root["id"], "code": "A",
+            "name": "=2+2", "weight": 60, "planned_start": start.isoformat(),
+            "duration": 3, "progress": 50,
+        })
+        b = self.task(pid, "B", parent_task_id=root["id"], weight=40,
+                      planned_start=start.isoformat(), duration=3, progress=25)
+        base = f"/api/projects/{pid}"
+        endpoint = base + "/management-report"
+        before = self.request("GET", endpoint)
+        self.assertIsNone(before["baseline"])
+        self.assertIsNone(before["budget"])
+        self.assertEqual(before["progress"]["percent"], 40)
+        self.assertIsNone(before["cost"]["currency"])
+        blank = self.client.get(endpoint+"/excel",params={"expected_digest":before["digest"]})
+        self.assertEqual(blank.status_code,200)
+        empty_book=load_workbook(BytesIO(blank.content))
+        self.assertEqual(empty_book.sheetnames,["Summary","Current WBS","Resources","Notes"])
+        # Freeze the original complete schedule, and a partial resource budget.
+        review = self.request("GET", base+"/schedule-baselines/preview")
+        self.request("POST", base+"/schedule-baselines", {
+            "source": "recorded", "title": "Original", "reason": "Test",
+            "expected_digest": review["digest"], "expected_latest_version": 0,
+        }, 201)
+        res = base+"/resources"
+        self.request("PUT", res+"/settings", {"currency": "IRR"})
+        r = self.request("POST", res+"/catalog", {
+            "code": "STEEL", "name": "میلگرد", "unit": "t", "category": "material",
+        }, 201)
+        pa = self.request("POST", res+"/plans", {
+            "task_id": a["id"], "resource_id": r["id"], "quantity": "60", "rate": "340000000",
+        }, 201)
+        review = self.request("GET", base+"/cost-budgets/preview")
+        self.request("POST", base+"/cost-budgets", {
+            "title": "Approved", "reason": "Test", "expected_digest": review["digest"],
+            "expected_latest_version": 0, "allow_partial": True,
+        }, 201)
+        self.request("PUT", res+f"/plans/{pa['id']}", {"quantity":"60","rate":"345000000"})
+        self.request("POST", res+f"/plans/{pa['id']}/usage", {
+            "usage_date": datetime.now(timezone.utc).date().isoformat(),
+            "reference":"INV","quantity":"24","rate":"350000000",
+        },201)
+        report = self.request("GET", endpoint)
+        self.assertEqual(report["baseline"]["version"], 1)
+        self.assertTrue(report["budget"]["partial"])
+        self.assertEqual(report["variance"]["summary"], self.request("GET",base+"/schedule-baselines/1/cellular-variance")["summary"])
+        self.assertEqual(report["cost"]["planned_cost"], "20700000000.00")
+        self.assertEqual(report["cost"]["actual_cost"], "8400000000.00")
+        self.assertEqual(report["budget_comparison"]["summary"]["budget_cost"],"20400000000.00")
+        self.assertEqual(report["budget_comparison"]["summary"]["plan_change"],"300000000.00")
+        self.assertEqual(report["cost"]["assigned_leaf_count"],1)
+        self.assertEqual(report["cost"]["leaf_count"],2)
+        def captured():
+            with self.SessionLocal() as db:
+                return [(m.__name__, [tuple(getattr(row, col.name) for col in m.__table__.columns)
+                        for row in db.query(m).filter_by(project_id=pid).order_by(m.id)])
+                        for m in (self.Task, ProjectScheduleBaseline, ProjectCostBaseline)]
+        persisted = captured()
+        self.assertEqual(report, self.request("GET",endpoint))
+        response = self.client.get(endpoint+"/excel",params={"expected_digest":report["digest"]})
+        self.assertEqual(response.status_code,200,response.text[:300] if response.status_code != 200 else "")
+        self.assertIn("spreadsheetml",response.headers["content-type"])
+        self.assertEqual(response.headers["cache-control"],"no-store")
+        book = load_workbook(BytesIO(response.content))
+        self.assertEqual(book.sheetnames,["Summary","Current WBS","Resources","Frozen physical variance","Frozen budget scope","Notes"])
+        self.assertEqual(book["Summary"]["B3"].value,"=1+1")
+        self.assertEqual(book["Summary"]["B3"].data_type,"s")
+        self.assertEqual(book["Current WBS"]["E3"].value,"=2+2")
+        self.assertEqual(book["Current WBS"]["E3"].data_type,"s")
+        self.assertEqual(book["Resources"]["B2"].value,"میلگرد")
+        self.assertEqual(book["Resources"]["E2"].value,60)
+        self.assertEqual(book["Current WBS"]["U3"].value,20700000000)
+        self.assertEqual(book["Current WBS"]["V3"].value,8400000000)
+        self.assertEqual(book["Frozen budget scope"]["E3"].value,20400000000)
+        self.assertTrue(all(cell.data_type != "f" for sh in book for row in sh for cell in row))
+        self.assertEqual(captured(),persisted)
+        # Excel's precision limit is explicit, rather than a silent rounded cost.
+        from report_routes import make_workbook
+        report["cost"]["planned_cost"]="123456789012345678.99"
+        exact=load_workbook(BytesIO(make_workbook(report)))
+        values={r[0].value:r[4] for r in exact["Summary"].iter_rows(min_row=2)}
+        self.assertEqual(values["Current recorded planned cost"].data_type,"s")
+        self.assertEqual(values["Current recorded planned cost"].value,"123456789012345678.99")
+        # Export is refused if the previously displayed snapshot is stale.
+        self.request("PUT",f"/api/tasks/{a['id']}",{"progress":75})
+        response=self.client.get(endpoint+"/excel",params={"expected_digest":report["digest"]})
+        self.assertEqual(response.status_code,409)
+        # Scope change invalidates physical comparisons but does not erase the frozen budget.
+        self.task(pid,"NEW",parent_task_id=root["id"],weight=0)
+        changed=self.request("GET",endpoint)
+        self.assertIsNone(changed["variance"]["summary"]["actual_percent"])
+        self.assertIsNone(changed["schedule"]["finish_slip_days"])
+        self.assertEqual(changed["budget_comparison"]["summary"]["budget_cost"],"20400000000.00")
 
     def test_cost_budget_versions_and_reconciliation(self):
         from datetime import datetime, timezone

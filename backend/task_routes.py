@@ -1,4 +1,4 @@
-from access_service import begin_transaction, project_level, require_task_access, visible_project_ids
+from access_service import begin_transaction, require_project_permission, require_task_access, visible_project_ids
 from auth_routes import Principal, require_user
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -70,9 +70,9 @@ def create_task(
 ):
     # Serialize leaf-to-composite validation with resource assignments.
     begin_transaction(db, True)
-    project_level(db, user, task.project_id)
+    require_project_permission(db, user, task.project_id, "edit")
     if task.parent_task_id is not None:
-        require_task_access(db, user, task.parent_task_id)
+        require_task_access(db, user, task.parent_task_id, "edit")
     # -----------------------------------------
     # Check project
     # -----------------------------------------
@@ -177,7 +177,7 @@ def update_task(
 ):
     begin_transaction(db, True)
     if task.parent_task_id is not None:
-        require_task_access(db, user, task.parent_task_id)
+        require_task_access(db, user, task.parent_task_id, "edit")
     # -----------------------------------------
     # Find task
     # -----------------------------------------

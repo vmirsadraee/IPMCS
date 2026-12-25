@@ -1,3 +1,5 @@
+import { ProjectPermissionsContext, projectPermissions } from "../context/projectPermissions.js";
+import { ProjectAccessPanel } from "./UserManagement";
 import { apiFetch } from "../context/authContext.js";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -10,6 +12,7 @@ import WBSSection from "./project-details/WBSSection";
 import ProjectSummaryTabs from "./project-details/ProjectSummaryTabs";
 import ResourceCostSection from "./project-details/ResourceCostSection";
 import ScheduleSection from "./project-details/ScheduleSection";
+import ManagementReport from "./project-details/ManagementReport";
 
 const projectLabels = {overview:"overview",wbs:"wbs",schedule:"schedule",resources:"resources",costs:"costs",reports:"reports"};
 const read = (path,signal) => apiFetch(SCHEDULE_API+path,{signal}).then(readScheduleResponse);
@@ -26,6 +29,8 @@ function ProjectWorkspace({ id }) {
   const {tab:activeTab,view} = workspaceSelection(params);
   const [project,setProject] = useState(null);
   const [editingProject,setEditingProject] = useState(false);
+  const [showAccess,setShowAccess] = useState(false);
+  const permissions=projectPermissions(project?.access_level);
   const [wbs,setWbs] = useState(null);
   const [projectProgress,setProjectProgress] = useState(null);
   const [expandedTasks,setExpandedTasks] = useState(new Set());
@@ -63,6 +68,20 @@ function ProjectWorkspace({ id }) {
   },[id,refresh]);
 
   useEffect(()=>{
+    const controller=new AbortController();
+    const check=()=>{
+      read("/projects",controller.signal).then(rows=>{
+        if(controller.signal.aborted)return;
+        const item=rows.find(row=>String(row.id)===String(id));
+        if(!item){setProject(null);setWbs(null);setProjectProgress(null);setError("projectNotFound");return;}
+        setProject(item);
+      }).catch(()=>{});
+    };
+    window.addEventListener("focus",check);
+    return ()=>{controller.abort();window.removeEventListener("focus",check);};
+  },[id]);
+
+  useEffect(()=>{
     if(activeTab!=="wbs" || !focusRequest)return;
     const frame=requestAnimationFrame(()=>{
       const row=document.getElementById(`wbs-cell-${focusRequest.id}`);
@@ -81,6 +100,7 @@ function ProjectWorkspace({ id }) {
   }
   function selectTask(task) {
     setSelectedId(current=>current===task.id?null:task.id);
+    setExpandedTasks(current=>new Set([...current,...ancestorIds(cellIndex,task.id)]));
     setAddChildTaskId(null);
   }
   function openTask(task) {
@@ -91,7 +111,7 @@ function ProjectWorkspace({ id }) {
   }
   function startAddChild(taskId) {
     setSelectedId(null);setAddChildTaskId(taskId);
-    setExpandedTasks(current=>new Set([...current,taskId]));
+    setExpandedTasks(current=>new Set([...current,...ancestorIds(cellIndex,taskId),taskId]));
   }
   async function refreshExecutionState() {
     const [tree,progress]=await Promise.all([
@@ -123,7 +143,7 @@ function ProjectWorkspace({ id }) {
   const topLevelTaskCount=projectProgress?.children?.length??wbsTasks.length;
   const selectedTask=cellIndex.byId.get(selectedId)?.task??null;
 
-  return <div className="project-details-page">
+  return <ProjectPermissionsContext.Provider value={permissions}><div className="project-details-page">
     <div className="page-header workspace-project-header">
       <div>
         <div className="workspace-project-meta"><bdi className="project-details-code">{project.code}</bdi>
@@ -132,27 +152,36 @@ function ProjectWorkspace({ id }) {
       </div>
       <div className="project-details-actions">
         <Link className="secondary-button" to="/projects">{t("backToProjects")}</Link>
-        <button className="secondary-button" type="button" onClick={()=>setEditingProject(value=>!value)} aria-expanded={editingProject}>{t("editProject")}</button>
+        {permissions.edit&&<button className="secondary-button" type="button" onClick={()=>setEditingProject(value=>!value)} aria-expanded={editingProject}>{t("editProject")}</button>}
+        {permissions.manage&&<button className="secondary-button" type="button" onClick={()=>setShowAccess(value=>!value)} aria-expanded={showAccess}>{t("accessProjectMembers")}</button>}
       </div>
     </div>
 
-    {editingProject&&<ProjectForm project={project} onCancel={()=>setEditingProject(false)}
+    {!permissions.edit&&<p className="access-note">{t("accessReadOnly")}</p>}
+    {showAccess&&permissions.manage&&<ProjectAccessPanel key={id} projectId={id}/>}
+    {permissions.edit&&editingProject&&<ProjectForm project={project} onCancel={()=>setEditingProject(false)}
       onProjectUpdated={updated=>{setProject(updated);setEditingProject(false);retry();}}/>}
     <div className="project-details-card workspace-project-card">
       <nav className="project-control-tabs" aria-label={t("projectControlCenter")}>
         {PROJECT_TABS.map(tab=><button key={tab} type="button" className={`project-control-tab${activeTab===tab?" active":""}`}
           onClick={()=>switchTab(tab)} aria-current={activeTab===tab?"page":undefined}>{t(projectLabels[tab])}</button>)}
       </nav>
+      {activeTab!=="overview"&&<div className="workspace-project-strip">
+        <span>{t("workspaceLiveProgress")} <strong><bdi>{overallProgress==null||!wbsTasks.length?"—":`${overallProgress.toFixed(2)}%`}</bdi></strong></span>
+        <span>{t("workspaceExecutionCells")} <strong><bdi>{cellIndex.rows.filter(({task})=>task.cell_type==="leaf"&&task.progress_type!=="weighted").length}</bdi></strong></span>
+        <span>{t("totalWeight")} <strong><bdi>{totalWeight}%</bdi></strong></span>
+      </div>}
       <ProjectSummaryTabs key={activeTab} {...{activeTab,project,overallProgress,totalWeight,topLevelTaskCount,t,wbsTasks,cellIndex,openTask,switchTab}}
         progressStatus={projectProgress?.progress_status}/>
+      {activeTab==="reports"&&<ManagementReport projectId={id} t={t} switchTab={switchTab}/>}
       {(activeTab==="resources"||activeTab==="costs")&&
         <ResourceCostSection key={activeTab} projectId={id} mode={activeTab} t={t} costTab={activeTab==="costs"?view:"live"} setCostTab={v=>switchTab("costs",v)}/>}
       {activeTab==="schedule"&&<ScheduleSection t={t} tasks={wbsTasks} referenceDate={wbs?.schedule_reference_date??null}
         projectId={id} onChanged={refreshExecutionState} expandedTasks={expandedTasks} toggleTask={toggleTask} mode={view} setMode={v=>switchTab("schedule",v)} forecastDraft={forecastDraft} setForecastDraft={setForecastDraft}/>}
-      {activeTab==="wbs"&&<WBSSection {...{t,wbsTasks,topLevelTaskCount,totalWeight,expandedTasks,toggleTask,selectedTask,selectTask,addChildTaskId,startAddChild,handleChildCreated,refreshExecutionState,cellIndex,openTask}}
+      {activeTab==="wbs"&&<WBSSection {...{t,wbsTasks,topLevelTaskCount,totalWeight,expandedTasks,toggleTask,selectedTask,selectTask,addChildTaskId,startAddChild,handleChildCreated,refreshExecutionState,cellIndex}}
         closeTaskDetails={()=>setSelectedId(null)} cancelAddChild={()=>setAddChildTaskId(null)}
         expandAll={()=>setExpandedTasks(new Set(cellIndex.expandable))}
         collapseAll={()=>{setExpandedTasks(new Set());setSelectedId(null);setAddChildTaskId(null);}}/>}
     </div>
-  </div>;
+  </div></ProjectPermissionsContext.Provider>;
 }

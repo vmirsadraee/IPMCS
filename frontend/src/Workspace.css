@@ -243,3 +243,97 @@ button,a,input,select,textarea,summary{outline-offset:3px}
 .workspace-account button{white-space:nowrap}
 @media(max-width:780px){.header{flex-wrap:wrap;gap:8px}.header-actions{flex-wrap:wrap;gap:8px}.workspace-account-name{max-width:100px}}
 @media(max-width:460px){.auth-card{padding:21px}.workspace-account-avatar{display:none}.workspace-account-name small{display:none}.workspace-account button{padding:6px 9px}}
+
+/* Access administration uses the same workspace typography and controls. */
+.access-panel {
+  background: #fff;
+  border: 1px solid #dce5ef;
+  border-radius: 12px;
+  padding: 18px;
+  margin-block: 14px;
+  min-width: 0;
+}
+.access-panel h3 { margin: 0 0 12px; font-size: 1rem; }
+.access-heading, .access-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.access-heading { justify-content: space-between; }
+.access-form {
+  display: flex; align-items: end; flex-wrap: wrap; gap: 12px;
+  padding: 13px; margin-block: 12px;
+  background: #f5f8fc; border: 1px solid #e1e8f0; border-radius: 8px;
+}
+.access-form label, .access-project-picker {
+  display: flex; flex: 1 1 170px; min-width: 0; gap: 5px;
+  flex-direction: column; font-size: .86rem; font-weight: 600;
+}
+.access-project-picker { max-width: 520px; }
+.access-form input, .access-form select, .access-project-picker select {
+  border: 1px solid #cbd6e3; border-radius: 7px; padding: 9px;
+  background: #fff; color: #17283e; width: 100%; min-width: 0;
+}
+.access-table-scroll { overflow-x: auto; margin-block: 10px; }
+.access-table { width: 100%; border-collapse: collapse; text-align: start; font-size: .88rem; }
+.access-table th, .access-table td { text-align: start; padding: 11px; border-bottom: 1px solid #e1e8f0; }
+.access-table th { background: #eaf0f7; color: #29415e; }
+.access-table tbody tr:nth-child(even) { background: #f7f9fc; }
+.access-note { color: #51667c; font-size: .86rem; margin-block: 8px; }
+.access-panel .access-panel { padding: 12px; }
+
+.account-profile-link { color: inherit; text-decoration: none; }
+.account-profile-link:hover, .account-profile-link:focus-visible { text-decoration: underline; }
+.account-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,170px),1fr)); gap: 10px; margin: 0 0 13px; }
+.account-facts div { min-width: 0; border: 1px solid #dfe7ef; background: #f5f8fb; padding: 10px 12px; border-radius: 6px; }
+.account-facts dt { font-size: .82rem; color: #526170; margin-bottom: 5px; }
+.account-facts dd { font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+.access-project-picker input { padding: 9px; border: 1px solid #cbd6e1; border-radius: 6px; width: 100%; }
+.account-detail-panel { border-inline-start: 3px solid #2862bd; }
+.account-detail-panel .access-form { margin-block: 12px; }
+.my-account-page .access-panel { max-width: 1050px; }
+
+/* Focused workspace: keep project context visible without introducing panels
+   that cover the WBS editor, and reclaim horizontal room on demand. */
+.workspace-portfolio-choice{font:inherit;text-align:start;cursor:pointer;transition:border-color .15s,background .15s}
+.workspace-portfolio-choice[aria-pressed=true]{border-color:#225bc7;box-shadow:0 0 0 2px #225bc733}
+.workspace-portfolio-stat[aria-pressed=true]{background:#eaf1ff}
+.workspace-portfolio-total{background:#fff;color:var(--workspace-ink);border-color:var(--workspace-line)}
+.workspace-portfolio-total[aria-pressed=true]{background:#162d49;color:white;border-color:#162d49}
+.workspace-dashboard-grid{display:grid;grid-template-columns:minmax(230px,.8fr) minmax(0,1.8fr);gap:16px;align-items:start}
+.workspace-dashboard-grid>*{min-width:0}
+.workspace-dashboard-search{display:grid;gap:5px;font-weight:600;font-size:12px;color:var(--workspace-muted);margin-bottom:14px}
+.workspace-dashboard-search input,.workspace-wbs-tools select{width:100%;min-height:38px;border:1px solid #cbd5e1;border-radius:7px;background:white;color:var(--workspace-ink);padding:7px 10px}
+.workspace-dashboard-projects .workspace-project-list{max-height:610px;overflow:auto;scrollbar-width:thin}
+.workspace-dashboard-projects .workspace-dashboard-row{grid-template-columns:37px minmax(0,1fr);width:100%;padding:11px 8px;gap:8px;text-align:start;border-radius:6px;border-inline-start:3px solid transparent}
+.workspace-dashboard-row .status-badge{grid-column:2;justify-self:start}
+.workspace-dashboard-row[aria-pressed=true]{background:#eaf1ff;border-inline-start-color:#225bc7}
+.workspace-dashboard-preview h3{font-size:14px;color:var(--workspace-ink);margin:18px 0 8px}
+.workspace-dashboard-preview .workspace-progress-comparison{margin:10px 0}
+.workspace-dashboard-preview .workspace-section-heading h2{overflow-wrap:anywhere}
+.workspace-dashboard-links a{border:1px solid var(--workspace-line);padding:8px 11px;text-decoration:none;font-weight:600;border-radius:7px;color:var(--workspace-accent)}
+.workspace-dashboard-links a:hover{background:#eaf1ff}
+.workspace-wbs-result{display:flex;flex-wrap:wrap;gap:7px 16px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--workspace-line);color:var(--workspace-muted);font-size:12px}
+.workspace-wbs-result strong{color:var(--workspace-ink)}
+.workspace-context-label{border:1px solid #d6e0ea;border-radius:4px;padding:1px 5px;color:#52657a;font-size:10px;background:#fff}
+.project-details-page .wbs-task-row.wbs-filter-context:not(.wbs-task-row-selected){background:#f7f9fc}
+.project-details-page .wbs-expand-button:disabled{opacity:.55;cursor:default}
+.workspace-project-strip{display:flex;flex-wrap:wrap;gap:10px 24px;padding:9px 13px;background:#f6f8fb;border:1px solid var(--workspace-line);border-radius:8px;margin:-6px 0 15px;color:var(--workspace-muted);font-size:12px}
+.workspace-project-strip strong{color:var(--workspace-ink);margin-inline-start:5px;font-variant-numeric:tabular-nums}
+.workspace-nav-toggle{display:flex;align-items:center;justify-content:center;gap:7px;background:#1d3854;color:#e3edf8;border:1px solid #36506b;border-radius:7px;padding:7px;margin:12px 12px 0;cursor:pointer;font-size:12px;width:calc(100% - 24px)}
+.workspace-nav-toggle>span:first-child{font-size:19px;line-height:1}
+[dir=rtl] .workspace-nav-toggle>span:first-child{transform:rotate(180deg)}
+@media(min-width:781px){
+  .workspace-nav-compact .sidebar{width:66px;flex-basis:66px}
+  .workspace-nav-compact .sidebar-logo{justify-content:center;padding:0}
+  .workspace-nav-compact .workspace-brand-text,.workspace-nav-compact .workspace-nav-toggle span:nth-child(2),.workspace-nav-compact .nav-item>span:nth-child(2){display:none}
+  .workspace-nav-compact .sidebar-nav{padding-inline:7px}
+  .workspace-nav-compact .nav-item{justify-content:center;padding-inline:0;gap:0}
+  .workspace-nav-compact .workspace-nav-toggle{margin-inline:8px;width:calc(100% - 16px)}
+}
+@media(min-width:1051px){
+  .project-details-page .project-control-tabs{position:sticky;top:67px;z-index:10;background:#fff;padding-block-start:5px;box-shadow:0 7px 9px -10px #162d49}
+  .project-details-page .wbs-task-row,.project-details-page .resource-cost-section h3{scroll-margin-block-start:145px}
+}
+@media(max-width:1050px){.workspace-dashboard-grid{grid-template-columns:1fr}.workspace-dashboard-projects .workspace-project-list{max-height:250px}}
+@media(max-width:780px){.workspace-nav-toggle{display:none}.workspace-dashboard-preview .workspace-metric-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr))}}
+@media screen{
+  .management-report .management-metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr))}
+  .management-report .management-metrics dd{white-space:nowrap;overflow-x:auto;scrollbar-width:thin;line-height:1.55}
+}

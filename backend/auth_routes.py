@@ -7,13 +7,14 @@ import secrets
 import time
 from dataclasses import dataclass
 
-from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from database import SessionLocal
 from models import UserAccount, UserSession
+from account_audit import record_event
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 COOKIE = "ipmcs_session"
@@ -62,7 +63,7 @@ def token_hash(token: str) -> str:
 
 
 def create_account(username: str, display_name: str, password: str, *, reset: bool = False, role: str = "member"):
-    """Called only by the local CLI (and tests); no public account setup endpoint."""
+    """Trusted CLI helper. Web administration has its own restricted API."""
     if role not in {"administrator", "member"}:
         raise ValueError("Invalid account role.")
     username = normalize_username(username)
@@ -71,6 +72,7 @@ def create_account(username: str, display_name: str, password: str, *, reset: bo
         raise ValueError("Display name must contain 1–120 characters.")
     hashed = password_hash(password)
     with SessionLocal() as db:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
         user = db.scalar(select(UserAccount).where(UserAccount.username == username))
         if reset:
             if user is None:
@@ -79,10 +81,12 @@ def create_account(username: str, display_name: str, password: str, *, reset: bo
             user.failed_attempts = 0
             user.locked_until = 0
             db.execute(delete(UserSession).where(UserSession.user_id == user.id))
+            record_event(db, actor="local CLI", action="password_reset", target=user.username)
         else:
             if user is not None:
                 raise ValueError("User already exists; use reset-password if needed.")
             db.add(UserAccount(username=username, display_name=display_name, password_hash=hashed, role=role))
+            record_event(db, actor="local CLI", action="account_created", target=username, current=role)
         try:
             db.commit()
         except IntegrityError as exc:
@@ -126,7 +130,8 @@ def require_user(request: Request) -> Principal:
     with SessionLocal() as db:
         user = db.scalar(
             select(UserAccount).join(UserSession, UserSession.user_id == UserAccount.id)
-            .where(UserSession.token_hash == token_hash(token), UserSession.expires_at > int(time.time()))
+            .where(UserSession.token_hash == token_hash(token), UserSession.expires_at > int(time.time()),
+                   UserAccount.is_active.is_(True))
         )
         if user is None:
             raise HTTPException(401, "Authentication required.")
@@ -136,6 +141,18 @@ def require_user(request: Request) -> Principal:
         if user.role not in {"administrator", "member"}:
             raise HTTPException(403, "Invalid account role.")
         return Principal(user.id, user.username, user.display_name, user.role)
+
+
+def require_current_session(db, request: Request, user: Principal):
+    """Revalidate inside a protected transaction after waiting for its lock."""
+    account_id = db.scalar(
+        select(UserSession.user_id).join(UserAccount, UserAccount.id == UserSession.user_id)
+        .where(UserSession.token_hash == token_hash(request.cookies.get(COOKIE, "")),
+               UserSession.user_id == user.id, UserSession.expires_at > int(time.time()),
+               UserAccount.is_active.is_(True), UserAccount.role == user.role)
+    )
+    if account_id is None:
+        raise HTTPException(401, "Authentication required.")
 
 
 class Credentials(BaseModel):
@@ -155,11 +172,11 @@ def login(credentials: Credentials, request: Request, response: Response):
         # Serialize failure counters and session creation against other logins/resets.
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
         user = db.scalar(select(UserAccount).where(UserAccount.username == username))
-        if user is not None and user.locked_until > now:
+        if user is not None and user.is_active and user.locked_until > now:
             raise HTTPException(429, "Too many failed attempts. Try again shortly.")
         verified = password_matches(credentials.password, user.password_hash if user else None)
-        if not verified or user is None:
-            if user is not None:
+        if not verified or user is None or not user.is_active:
+            if user is not None and user.is_active:
                 user.failed_attempts += 1
                 if user.failed_attempts >= MAX_FAILURES:
                     user.failed_attempts = 0
@@ -204,3 +221,61 @@ def logout(request: Request, response: Response):
     response.delete_cookie(COOKIE, path="/api", httponly=True, secure=SECURE_COOKIE, samesite="strict")
     response.headers["Cache-Control"] = "no-store"
     return {"status": "logged_out"}
+
+
+class ProfileInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    display_name: str = Field(min_length=1, max_length=120)
+
+
+class OwnPasswordInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: SecretStr = Field(max_length=256)
+    new_password: SecretStr = Field(min_length=12, max_length=256)
+
+
+@router.put("/profile")
+def update_profile(payload: ProfileInput, request: Request,
+                   user: Principal = Depends(require_user)):
+    with SessionLocal() as db:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        require_current_session(db, request, user)
+        row = db.get(UserAccount, user.id)
+        if row.display_name != payload.display_name:
+            row.display_name = payload.display_name
+            record_event(db, actor=user.username, action="profile_changed", target=user.username)
+        result = identity(row)
+        db.commit()
+        return result
+
+
+@router.put("/password")
+def change_own_password(payload: OwnPasswordInput, request: Request, response: Response,
+                        user: Principal = Depends(require_user)):
+    current = payload.current_password.get_secret_value()
+    new = payload.new_password.get_secret_value()
+    with SessionLocal() as db:
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        require_current_session(db, request, user)
+        row = db.get(UserAccount, user.id)
+        now = int(time.time())
+        if row.locked_until > now:
+            raise HTTPException(429, "Too many failed attempts. Try again shortly.")
+        if not password_matches(current, row.password_hash):
+            row.failed_attempts += 1
+            if row.failed_attempts >= MAX_FAILURES:
+                row.failed_attempts = 0
+                row.locked_until = now + LOCK_SECONDS
+            db.commit()
+            # A wrong current password is not an expired session.
+            raise HTTPException(403, "Current password is incorrect.")
+        if current == new:
+            raise HTTPException(422, "Choose a different new password.")
+        row.password_hash = password_hash(new)
+        row.failed_attempts = row.locked_until = 0
+        db.execute(delete(UserSession).where(UserSession.user_id == row.id))
+        record_event(db, actor=user.username, action="password_changed", target=user.username)
+        db.commit()
+    response.delete_cookie(COOKIE, path="/api", httponly=True, secure=SECURE_COOKIE, samesite="strict")
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "password_changed"}

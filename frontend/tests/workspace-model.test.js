@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { workspaceSelection, workspaceSearch, formatDecimal, indexCells, ancestorIds, findCells, scenarioInputs, forecastVersion } from "../src/pages/project-details/workspaceModel.js";
+import { workspaceSelection, workspaceSearch, formatDecimal, indexCells, ancestorIds, findCells, scenarioInputs, forecastVersion, filterCellTree, visibleProjects, selectedProject } from "../src/pages/project-details/workspaceModel.js";
 
 test("Workspace routes round-trip and invalid combinations safely default", () => {
   for (const [tab, view] of [["overview",null],["wbs",null],["schedule","recorded"],["schedule","gantt"],["schedule","baseline"],["schedule","network"],["schedule","curve"],["schedule","forecast"],["schedule","variance"],["resources",null],["costs","live"],["costs","budget"],["reports",null]]) {
@@ -56,4 +56,49 @@ test("Forecast draft keeps explicit estimates, never invents missing inputs, and
   const edits={"11":{remaining:"6"},"16":{release:"2027-01-17"},"20":{remaining:"",release:""}};
   assert.deepEqual(scenarioInputs(edits),[{task_id:11,remaining_days:6},{task_id:16,not_before:"2027-01-17"}]);
   assert.deepEqual(edits["11"],{remaining:"6"});
+});
+
+test("WBS filtering includes matching leaves and their ancestor path, not sibling subtrees",()=>{
+  const index=indexCells(tree);
+  const filtered=filterCellTree(index,"آرماتور بندی کف");
+  assert.equal(filtered.count,1);
+  assert.deepEqual([...filtered.matchIds],[4]);
+  assert.deepEqual([...filtered.visibleIds].sort(),[1,3,4]);
+  assert.deepEqual(filterCellTree(index,"unknown").visibleIds,new Set());
+  assert.equal(filterCellTree(index,"","all").visibleIds,null);
+  assert.deepEqual(index.rows.map(row=>row.task.id),[1,2,3,4,5]);
+});
+test("Execution and review filters use server fields and retain the open editor as context",()=>{
+  const rows=[
+    {id:1,code:"A",name:"Root",cell_type:"composite",status:"in_progress",progress_type:"weighted",children:[
+      {id:2,code:"A.1",name:"Leaf",cell_type:"leaf",status:"completed",progress_type:"manual",progress_status:"valid",planned_schedule_status:"complete",progress:100},
+      {id:3,code:"A.2",name:"Draft",cell_type:"leaf",progress_type:"weighted",progress_status:"awaiting_children"},
+      {id:4,code:"A.3",name:"Open",cell_type:"leaf",status:"in_progress",progress_type:"manual",planned_schedule_status:"incomplete",progress:100}
+    ]}
+  ];
+  const index=indexCells(rows);
+  assert.deepEqual([...filterCellTree(index,"","execution").matchIds],[2,4]);
+  assert.deepEqual([...filterCellTree(index,"","review").matchIds],[3,4]);
+  const filtered=filterCellTree(index,"","completed",[4]);
+  assert.deepEqual([...filtered.matchIds],[2]);
+  assert.deepEqual([...filtered.visibleIds].sort(),[1,2,4]);
+  assert.equal(filtered.count,1);
+  assert.equal(filterCellTree(index,"A.3","completed").count,0);
+});
+test("Deep filter preserves every parent in linear passes",()=>{
+  let root={id:10000,code:"TARGET",children:[]};
+  for(let id=9999;id>=1;id--)root={id,code:String(id),children:[root]};
+  const result=filterCellTree(indexCells([root]),"TARGET");
+  assert.equal(result.count,1);
+  assert.equal(result.visibleIds.size,10000);
+});
+test("Portfolio search/filter never selects an unavailable project or mutates project order",()=>{
+  const projects=[{id:2,code:"B",name:"مخزن آب",status:"active"},{id:1,code:"A",name:"Road",status:"planning"},{id:3,code:"C",name:"مخزن ديگر",status:"completed"}];
+  assert.deepEqual(visibleProjects(projects,"","all").map(p=>p.id),[1,2,3]);
+  assert.deepEqual(visibleProjects(projects,"مخزن دیگر","completed").map(p=>p.id),[3]);
+  const list=visibleProjects(projects,"","active");
+  assert.equal(selectedProject(list,3).id,2);
+  assert.equal(selectedProject(list,"2").id,2);
+  assert.equal(selectedProject([],2),null);
+  assert.deepEqual(projects.map(p=>p.id),[2,1,3]);
 });

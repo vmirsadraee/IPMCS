@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "../../context/projectPermissions.js";
 import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useState } from "react";
 import { readScheduleResponse, SCHEDULE_API } from "./utils";
@@ -61,6 +62,7 @@ function CurveChart({ t, data }) {
 }
 
 export default function ProgressCurve({ projectId, t }) {
+  const {edit}=useProjectPermissions();
   const url = endpoint(projectId);
   const [versions, setVersions] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -164,7 +166,7 @@ export default function ProgressCurve({ projectId, t }) {
           </table>
         </div>
       </details>}
-      {result.review_digest && <form className="curve-capture" onSubmit={capture}>
+      {edit && result.review_digest && <form className="curve-capture" onSubmit={capture}>
         <strong>{t("curveCaptureTitle")}</strong>
         <p className="schedule-note">{t("curveCaptureNote")}</p>
         <label>{t("curveObservationNote")}<input value={note} maxLength={2000} required disabled={busy} onChange={event => setNote(event.target.value)}/></label>

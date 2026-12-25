@@ -50,7 +50,7 @@ async function readResponse(response) {
   throw new Error(message);
 }
 
-export default function TaskExecutionReports({ taskId, t, readOnly = false, onReportsChanged }) {
+export default function TaskExecutionReports({ taskId, t, readOnly = false, permissionReadOnly = false, onReportsChanged }) {
   const [reports, setReports] = useState([]);
   const [summary, setSummary] = useState(null);
   const [selectedDate, setSelectedDate] = useState(localDateString());
@@ -233,7 +233,7 @@ export default function TaskExecutionReports({ taskId, t, readOnly = false, onRe
   };
 
   const unit = summary?.unit;
-  const historicalOnly = readOnly || summary?.historical_only;
+  const historicalOnly = readOnly || summary?.historical_only || permissionReadOnly;
 
   return (
     <section className="execution-reports-panel">
@@ -249,7 +249,7 @@ export default function TaskExecutionReports({ taskId, t, readOnly = false, onRe
       </div>
 
       {historicalOnly && (
-        <p className="cell-progress-message">{tr(t, "cellHistoricalOnly", "Historical quantities and reports are read-only and excluded from composite progress.")}</p>
+        <p className="cell-progress-message">{permissionReadOnly ? t("accessReadOnly") : tr(t, "cellHistoricalOnly", "Historical quantities and reports are read-only and excluded from composite progress.")}</p>
       )}
 
       {error && (

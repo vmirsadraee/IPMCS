@@ -81,6 +81,8 @@ export default function AuthGate({ children }) {
         const user=await auth("me",{signal:controller.signal});
         if(!controller.signal.aborted && (user.username!==account.username || user.role!==account.role)){
           setExpectedAccount(null);setAccount(null);setMessage("authExpired");
+        }else if(!controller.signal.aborted && user.display_name!==account.display_name){
+          setAccount(user);
         }
       }catch(err){
         if(!controller.signal.aborted&&err.status===401){setExpectedAccount(null);setAccount(null);setMessage("authExpired");}
@@ -101,10 +103,17 @@ export default function AuthGate({ children }) {
     finally{setSigningOut(false);}
   }
 
+  function updateAccount(user){
+    if(user.username===account?.username&&user.role===account.role)setAccount(user);
+  }
+  function passwordChanged(){
+    setExpectedAccount(null);setAccount(null);setError("");setMessage("accountPasswordChanged");
+  }
+
   if(loading)return <main className="auth-page"><section className="auth-card" role="status">{t("authChecking")}</section></main>;
   if(!account&&error)return <main className="auth-page"><section className="auth-card">
     <p role="alert">{t(error)}</p><button className="primary-button" type="button" onClick={()=>{setError("");setLoading(true);setAttempt(n=>n+1);}}>{t("workspaceRetry")}</button>
   </section></main>;
   if(!account)return <Login message={message} onLogin={user=>{setExpectedAccount(user);setAccount(user);setMessage("");}}/>;
-  return <AuthContext.Provider key={account.username} value={{account,logout,signingOut,error}}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider key={account.username} value={{account,logout,signingOut,error,updateAccount,passwordChanged}}>{children}</AuthContext.Provider>;
 }

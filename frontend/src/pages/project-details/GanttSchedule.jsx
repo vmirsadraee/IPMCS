@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { clampProgress, fetchNetworkSchedule, progressIssue, scheduleIssue, visibleRows, readScheduleResponse, SCHEDULE_API } from "./utils";
 import {
   createGanttModel, formatGanttDay, plotWidth, timelineTicks, intervalPosition,
-  firstFridayOffset, visibleGanttLinks, GANTT_ROW_HEIGHT,
+  firstFridayOffset, visibleGanttLinks, GANTT_ROW_HEIGHT, calendarDay, ganttJumpOffset,
 } from "./ganttModel";
 
 function GanttBar({ row, interval, domain, width, axis, lane, t, onSelect }) {
@@ -144,6 +144,11 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
   }
 
   const axis = model.axis;
+  const today = axis==="calendar" ? calendarDay(new Date().toISOString().slice(0,10)) : null;
+  const todayOffset = ganttJumpOffset(model.domain,today,width,viewport-labelWidth);
+  const selectedDay = visible.some(({task})=>task.id===selectedId)?model.rows.get(selectedId)?.planned?.start:null;
+  const selectedOffset = ganttJumpOffset(model.domain,selectedDay,width,viewport-labelWidth);
+  function jumpTo(offset){if(offset!=null)scrollRef.current?.scrollTo({left:offset});}
   const taskName = id => model.rows.get(id)?.task.name ?? `#${id}`;
   const linkById = new Map((network?.dependencies ?? []).map(link => [link.id, link]));
   const explainIssue = issue => {
@@ -208,6 +213,7 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
           {baseline && axis === "calendar" && <span><i className="gantt-key-baseline" />{t("ganttBaselineOverlay")} V{baseline.version}</span>}
           {displayActual && <span><i className="gantt-key-actual" />{t("ganttActual")}</span>}
           {friday && <span><i className="gantt-key-friday" />{t("ganttFriday")}</span>}
+          {todayOffset!=null&&<span><i className="gantt-key-today"/>{t("workspaceGanttToday")}</span>}
           <span><i className="gantt-key-marker" />{t("ganttSingleBoundary")}</span>
         </div>
         <p className="schedule-note">{t(axis === "calendar" ? "ganttCalendarNote" : "ganttWorkingNote")} {t("ganttProgressNote")}</p>
@@ -221,6 +227,8 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
           <div>
             <button className="gantt-control" type="button" disabled={width <= viewport - labelWidth} onClick={() => goToEnd(false)}>{t("ganttChartStart")}</button>
             <button className="gantt-control" type="button" disabled={width <= viewport - labelWidth} onClick={() => goToEnd(true)}>{t("ganttChartEnd")}</button>
+            {axis==="calendar"&&<button className="gantt-control" type="button" disabled={todayOffset==null} onClick={()=>jumpTo(todayOffset)}>{t("workspaceGanttToday")}</button>}
+            <button className="gantt-control" type="button" disabled={selectedOffset==null} onClick={()=>jumpTo(selectedOffset)}>{t("workspaceGanttSelected")}</button>
           </div>
         </div>
         {selectedId != null && <GanttDetails {...{row: model.rows.get(selectedId), model, source, t}} />}
@@ -235,6 +243,7 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
             <div className="gantt-header" role="row">
               <div className="gantt-label gantt-heading" role="columnheader" dir="auto">{t("scheduleActivity")} / {t("ganttPhysicalProgress")}</div>
               <div className="gantt-axis" role="columnheader" aria-label={t(axis === "calendar" ? "ganttCalendar" : "ganttWorking")}>
+                {todayOffset!=null&&<span className="gantt-today-marker gantt-today-label" style={{left:(today-model.domain.start)*unit}} title={`${t("workspaceGanttToday")}: ${formatGanttDay(today,axis)}`}/>}
                 {ticks.map(({ day, left }) => <span className="gantt-tick" key={day} style={{ left }}>{formatGanttDay(day, axis)}</span>)}
               </div>
             </div>
@@ -264,6 +273,7 @@ export default function GanttSchedule({ t, tasks, projectId, expandedTasks, togg
                       </div>
                     </div>
                     <div className={`gantt-track${friday ? " gantt-track--friday" : ""}`} role="cell">
+                      {todayOffset!=null&&<span className="gantt-today-marker" style={{left:(today-model.domain.start)*unit}} aria-hidden="true"/>}
                       {noBar && <small className="gantt-unavailable">{row.planned.kind === "invalid" ? t("ganttInvalidRange") : t("ganttNoRange")}</small>}
                       {row.baselineInterval?.kind === "span" && <GanttBar {...{row, interval: row.baselineInterval, domain: model.domain, width, axis, lane: "baseline", t, onSelect: select}} />}
                       <GanttBar {...{row, interval: row.planned, domain: model.domain, width, axis, lane: "planned", t, onSelect: select}} />

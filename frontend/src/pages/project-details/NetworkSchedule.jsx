@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "../../context/projectPermissions.js";
 import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -15,6 +16,7 @@ function NetworkDay({ row, field }) {
 }
 
 export default function NetworkSchedule({ t, tasks, projectId, expandedTasks, toggleTask, onChanged }) {
+  const {edit}=useProjectPermissions();
   const [network, setNetwork] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -177,7 +179,7 @@ export default function NetworkSchedule({ t, tasks, projectId, expandedTasks, to
         <div className="network-link-section">
           <h4>{t("networkDependencies")}</h4>
           <p className="schedule-note">{t("networkSummaryRule")}</p>
-          <form onSubmit={addLink} className="network-link-form">
+          {edit&&<form onSubmit={addLink} className="network-link-form">
             {["predecessor", "successor"].map(field => (
               <label key={field}><span>{t(field === "predecessor" ? "networkPredecessor" : "networkSuccessor")}</span>
                 <select name={field} value={form[field]} onChange={updateForm} required disabled={busy}>
@@ -193,7 +195,7 @@ export default function NetworkSchedule({ t, tasks, projectId, expandedTasks, to
             </select></label>
             <label><span>{t("networkLag")}</span><input name="lag" type="number" min="0" step="1" value={form.lag} onChange={updateForm} disabled={busy} required /></label>
             <button type="submit" className="project-primary-button" disabled={busy || !canAdd}>{t("networkAddLink")}</button>
-          </form>
+          </form>}
           {summaryRelation && <p className="cell-progress-message">{t("networkIssue_unsupported_summary_relation")}</p>}
           {links.length > 0 ? (
             <div className="schedule-table-scroll network-link-table" tabIndex={0} role="region" aria-label={t("networkDependencies")}>
@@ -203,8 +205,8 @@ export default function NetworkSchedule({ t, tasks, projectId, expandedTasks, to
                   <th scope="row">{taskName(link.predecessor_task_id)}</th>
                   <td>{link.dependency_type}</td><td>{taskName(link.successor_task_id)}</td><td>{link.lag_days}</td>
                   <td>{criticalLinks.has(link.id) ? <strong className="network-critical-text">{t("networkDriving")}</strong> : "—"}</td>
-                  <td><button type="button" className="network-remove" disabled={busy || !byId.has(link.predecessor_task_id) || !byId.has(link.successor_task_id)}
-                    onClick={() => { if (window.confirm(t("networkDeleteConfirm"))) changeLink(`/task-dependencies/${link.id}`, "DELETE"); }}>{t("networkRemove")}</button></td>
+                  <td>{edit&&<button type="button" className="network-remove" disabled={busy || !byId.has(link.predecessor_task_id) || !byId.has(link.successor_task_id)}
+                    onClick={() => { if (window.confirm(t("networkDeleteConfirm"))) changeLink(`/task-dependencies/${link.id}`, "DELETE"); }}>{t("networkRemove")}</button>}</td>
                 </tr>)}</tbody>
               </table>
             </div>

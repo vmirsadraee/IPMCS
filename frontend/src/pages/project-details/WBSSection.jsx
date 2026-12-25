@@ -1,6 +1,7 @@
+import { useProjectPermissions } from "../../context/projectPermissions.js";
 import { apiFetch } from "../../context/authContext.js";
 import { useMemo, useState } from "react";
-import { findCells } from "./workspaceModel";
+import { filterCellTree } from "./workspaceModel";
 import TaskDetails from "./TaskDetails";
 import { getTranslation, clampProgress, progressIssue } from "./utils";
 
@@ -405,6 +406,7 @@ function AddChildTaskForm({
 
 function WBSTaskRow({
   task,
+  visibleIds, matchIds,
   level = 0,
   expandedTasks,
   onToggle,
@@ -418,12 +420,14 @@ function WBSTaskRow({
   onRefreshExecutionState,
   t,
 }) {
+  const {edit}=useProjectPermissions();
   const hasChildren =
     Array.isArray(task.children) &&
     task.children.length > 0;
 
-  const isExpanded =
-    expandedTasks.has(task.id);
+  const children = (task.children ?? []).filter(child => !visibleIds || visibleIds.has(child.id));
+  const isExpanded = visibleIds ? children.length > 0 : expandedTasks.has(task.id);
+  const isContext = matchIds && !matchIds.has(task.id);
 
   const isSelected =
     selectedTaskId === task.id;
@@ -464,7 +468,7 @@ function WBSTaskRow({
           isSelected
             ? "wbs-task-row-selected"
             : ""
-        }`}
+        } ${isContext ? "wbs-filter-context" : ""}`}
         onClick={() =>
           onSelect(task)
         }
@@ -477,7 +481,7 @@ function WBSTaskRow({
 
         <div className="wbs-task-main">
 
-          {hasChildren ? (
+          {children.length ? (
 
             <button
               type="button"
@@ -489,6 +493,7 @@ function WBSTaskRow({
                 onToggle(task.id);
 
               }}
+              disabled={Boolean(visibleIds)}
               aria-expanded={isExpanded}
               aria-label={
                 isExpanded
@@ -533,6 +538,7 @@ function WBSTaskRow({
               </span>
 
 
+              {isContext && <span className="workspace-context-label">{t("workspaceFilterContext")}</span>}
               {hasChildren && (
 
                 <span className="wbs-parent-indicator">
@@ -642,7 +648,7 @@ function WBSTaskRow({
             Add Child
         --------------------------------- */}
 
-        <div
+        {edit&&<div
           className="wbs-task-actions"
           onClick={(event) =>
             event.stopPropagation()
@@ -669,7 +675,7 @@ function WBSTaskRow({
             +
           </button>
 
-        </div>
+        </div>}
 
       </div>
 
@@ -678,7 +684,7 @@ function WBSTaskRow({
           Add Child Form
       ================================= */}
 
-      {isAddingChild && (
+      {edit && isAddingChild && (
 
         <div
           className="wbs-inline-child-form"
@@ -727,12 +733,13 @@ function WBSTaskRow({
 
         <div className="wbs-task-children">
 
-          {task.children.map(
+          {children.map(
             (child) => (
 
               <WBSTaskRow
                 key={child.id}
                 task={child}
+                visibleIds={visibleIds} matchIds={matchIds}
                 level={level + 1}
                 expandedTasks={
                   expandedTasks
@@ -794,10 +801,14 @@ export default function WBSSection({
   cancelAddChild,
   handleChildCreated,
   refreshExecutionState,
-  cellIndex, openTask, expandAll, collapseAll,
+  cellIndex, expandAll, collapseAll,
 }) {
   const [query,setQuery]=useState("");
-  const matches=useMemo(()=>findCells(cellIndex,query),[cellIndex,query]);
+  const [filter,setFilter]=useState("all");
+  const filtered=useMemo(()=>filterCellTree(cellIndex,query,filter,[selectedTask?.id,addChildTaskId]),
+    [cellIndex,query,filter,selectedTask?.id,addChildTaskId]);
+  const roots=wbsTasks.filter(task=>!filtered.visibleIds||filtered.visibleIds.has(task.id));
+  function resetFilter(){setQuery("");setFilter("all");}
   const wbsTitle =
     getTranslation(
       t,
@@ -898,19 +909,26 @@ export default function WBSSection({
             <label>{t("workspaceFindCell")}
               <input type="search" value={query} placeholder={t("workspaceFindCellHint")} onChange={event=>setQuery(event.target.value)}/>
             </label>
-            <button type="button" className="secondary-button" onClick={expandAll}>{t("workspaceExpandAll")}</button>
-            <button type="button" className="secondary-button" onClick={collapseAll}>{t("workspaceCollapseAll")}</button>
+            <label>{t("workspaceCellFilter")}
+              <select value={filter} onChange={event=>setFilter(event.target.value)}>
+                {[["all","workspaceAllCells"],["execution","workspaceExecutionCells"],["in_progress","in_progress"],["not_started","not_started"],["completed","completed"],["on_hold","on_hold"],["review","workspaceNeedsReview"]].map(([value,label])=><option key={value} value={value}>{t(label)}</option>)}
+              </select>
+            </label>
+            {filtered.active ? <button type="button" className="secondary-button" onClick={resetFilter}>{t("workspaceClearFilter")}</button> : <>
+              <button type="button" className="secondary-button" onClick={expandAll}>{t("workspaceExpandAll")}</button>
+              <button type="button" className="secondary-button" onClick={collapseAll}>{t("workspaceCollapseAll")}</button>
+            </>}
           </div>
-          {query.trim()&&<div className="workspace-search-results">
-            <p role="status">{t("workspaceFoundCells")}: {matches.length}{matches.length>20&&` · ${t("workspaceFirst20")}`}</p>
-            {matches.slice(0,20).map(({task})=><button type="button" key={task.id} onClick={()=>{openTask(task);setQuery("");}}><bdi>{task.code}</bdi><span dir="auto">{task.name}</span><span aria-hidden="true">›</span></button>)}
-          </div>}
+          <div className="workspace-wbs-result" role="status">
+            <strong><bdi>{filtered.count} / {cellIndex.rows.length}</bdi> {t("workspaceFoundCells")}</strong>
+            {filtered.active&&<span>{t("workspaceFilterNote")}</span>}
+          </div>
 
           {/* ---------------------------------
               WBS Table Header
           --------------------------------- */}
 
-          {wbsTasks.length >
+          {roots.length >
             0 && (
 
             <div className="wbs-table-header">
@@ -948,21 +966,20 @@ export default function WBSSection({
               WBS Tree
           --------------------------------- */}
 
-          {wbsTasks.length >
+          {roots.length >
             0 ? (
 
             <div className="wbs-tree">
 
-              {wbsTasks.map(
+              {roots.map(
                 (task) => (
 
                   <WBSTaskRow
                     key={
                       task.id
                     }
-                    task={
-                      task
-                    }
+                    task={task}
+                    visibleIds={filtered.visibleIds} matchIds={filtered.matchIds}
                     expandedTasks={
                       expandedTasks
                     }
@@ -982,7 +999,7 @@ export default function WBSSection({
                       addChildTaskId
                     }
                     onStartAddChild={
-                      startAddChild
+                      id=>{resetFilter();startAddChild(id);}
                     }
                     onCancelAddChild={
                       cancelAddChild
@@ -1006,7 +1023,7 @@ export default function WBSSection({
 
             <div className="wbs-empty">
 
-              {noTasksLabel}
+              {filtered.active?t("workspaceNoMatches"):noTasksLabel}
 
             </div>
 

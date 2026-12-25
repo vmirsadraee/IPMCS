@@ -1,1 +1,11 @@
+# Direct dependencies, including the TestClient transport. Tested together
+# on the release verification environment; use a new venv for clean installs.
+fastapi==0.141.1
+starlette==1.6.0
+pydantic==2.13.4
+SQLAlchemy==2.1.10
+uvicorn==0.52.1
+persiantools==6.3.0
 alembic==1.20.1
+openpyxl==3.1.5
+httpx2==2.18.2

@@ -150,3 +150,16 @@ test("Baseline overlay extends calendar domain only for matched cells and never 
   assert.equal(relative.rows.get(2).baselineInterval.kind,"none");
   assert.equal(relative.domain.start,0);
 });
+
+
+test("Gantt date and selected-cell jumps center inside the real domain and never extend it",async()=>{
+  const {ganttJumpOffset}=await import("../src/pages/project-details/ganttModel.js");
+  const domain={start:100,end:199,span:100};
+  assert.equal(ganttJumpOffset(domain,100,1000,200),0);
+  assert.equal(ganttJumpOffset(domain,150,1000,200),405);
+  assert.equal(ganttJumpOffset(domain,199,1000,200),800);
+  assert.equal(ganttJumpOffset(domain,150,100,200),0);
+  assert.equal(ganttJumpOffset(domain,200,1000,200),null);
+  assert.equal(ganttJumpOffset(domain,null,1000,200),null);
+  assert.equal(ganttJumpOffset(null,150,1000,200),null);
+});

@@ -163,3 +163,11 @@ export function visibleGanttLinks(visible, model, network, width, maxLinks = 300
   }
   return { links, limited: false };
 }
+
+// Locate a real day in the chart without expanding its plotted domain.
+// The chart scroll area includes a sticky task-label column.
+export function ganttJumpOffset(domain, day, plot, available) {
+  if (!domain || day == null || !Number.isFinite(day) || day < domain.start || day > domain.end || !Number.isFinite(plot) || !Number.isFinite(available) || plot <= 0 || available <= 0) return null;
+  const center=(day-domain.start+.5)*plot/domain.span;
+  return Math.max(0,Math.min(plot-available,center-available/2));
+}

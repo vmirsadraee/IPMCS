@@ -1,3 +1,4 @@
+import { useProjectPermissions } from "../../context/projectPermissions.js";
 import { apiFetch } from "../../context/authContext.js";
 import { useEffect, useState } from "react";
 import { readScheduleResponse, SCHEDULE_API } from "./utils";
@@ -107,6 +108,7 @@ function SnapshotTable({ t, snapshot, comparison }) {
 }
 
 export default function BaselineSchedule({ projectId, t }) {
+  const {approve}=useProjectPermissions();
   const url = endpoint(projectId);
   const [versions, setVersions] = useState(null);
   const [selected, setSelected] = useState(null);
@@ -231,12 +233,12 @@ export default function BaselineSchedule({ projectId, t }) {
         {review.status === "ready" && <>
           <h4>{t("baselineCandidate")} · V{review.latest_version + 1}</h4>
           <SnapshotTable key={review.digest} t={t} snapshot={review.snapshot} />
-          <form className="baseline-form" onSubmit={accept}>
+          {approve?<form className="baseline-form" onSubmit={accept}>
             <label>{t("baselineTitle")}<input required maxLength={200} disabled={Boolean(busy)} value={title} onChange={event => setTitle(event.target.value)} /></label>
             <label>{t("baselineReason")}<textarea required maxLength={2000} rows={3} disabled={Boolean(busy)} value={reason} onChange={event => setReason(event.target.value)} /></label>
             <label className="baseline-confirm"><input type="checkbox" checked={acknowledged} disabled={Boolean(busy)} onChange={event => setAcknowledged(event.target.checked)} />{t("baselineAcknowledge")}</label>
             <button type="submit" className="baseline-primary" disabled={Boolean(busy) || !acknowledged || !title.trim() || !reason.trim()}>{t("baselineAccept")}</button>
-          </form>
+          </form>:<p className="access-note">{t("accessApprovalRequired")}</p>}
         </>}
       </>}
     </div>

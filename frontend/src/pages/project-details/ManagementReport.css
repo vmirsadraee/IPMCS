@@ -1,0 +1,51 @@
+.management-report { color: #233447; min-width: 0; }
+.management-report h2 { font-size: 1.3rem; margin: 0 0 6px; }
+.management-report h3 { font-size: 1.02rem; margin: 24px 0 8px; }
+.management-report p { margin: 6px 0 12px; }
+.management-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.management-heading p, .management-note { font-size: .86rem; color: #526170; line-height: 1.55; }
+.management-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.management-controls select { padding: 8px; border: 1px solid #cbd6e1; border-radius: 6px; background: #fff; color: inherit; }
+.management-identity { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; padding: 13px 0; gap: 8px; border-bottom: 1px solid #dfe5ec; }
+.management-identity span { font-size: .84rem; color: #526170; }
+.management-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 10px; margin: 14px 0; }
+.management-metrics div { background: #f5f8fb; border: 1px solid #dce5ef; border-radius: 8px; padding: 12px; min-width: 0; }
+.management-metrics dt { font-size: .82rem; color: #526170; margin-bottom: 7px; }
+.management-metrics dd { font-size: 1.14rem; font-weight: 700; margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.management-deficit { color: #a22b1d; }
+.management-issues { background: #fff9eb; border: 1px solid #e8d5a5; color: #744615; padding: 12px 15px; border-radius: 7px; font-size: .87rem; }
+.management-issues ul { padding-inline-start: 20px; margin: 6px 0 0; }
+.management-table { overflow-x: auto; border: 1px solid #dce5ef; border-radius: 8px; }
+.management-table table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+.management-table th, .management-table td { padding: 9px 8px; border-bottom: 1px solid #dce5ef; text-align: start; vertical-align: middle; }
+.management-table th { background: #e8eff6; font-weight: 650; }
+.management-table td:first-child { min-width: 150px; }
+.management-table td:not(:first-child) { font-variant-numeric: tabular-nums; }
+.management-table .management-summary-row { background: #f3f6fa; font-weight: 600; }
+.management-links { margin: 15px 0; }
+@media print {
+  @page { size: A4 landscape; margin: 12mm; }
+  body:has(.management-report) { background: white !important; color: black; }
+  body:has(.management-report) .sidebar,
+  body:has(.management-report) .header,
+  body:has(.management-report) .workspace-skip,
+  body:has(.management-report) .project-details-page > :not(.workspace-project-card),
+  body:has(.management-report) .workspace-project-card > :not(.management-report),
+  .management-report .management-controls { display: none !important; }
+  body:has(.management-report) .app-layout,
+  body:has(.management-report) .main-area,
+  body:has(.management-report) .content-area,
+  body:has(.management-report) .project-details-page,
+  body:has(.management-report) .workspace-project-card { display: block !important; width: auto !important; margin: 0 !important; padding: 0 !important; height: auto !important; max-width: none !important; overflow: visible !important; box-shadow: none !important; border: none !important; }
+  .management-report { font-size: 10pt; }
+  .management-report .management-metrics { grid-template-columns: repeat(4, minmax(0,1fr)); break-inside: avoid; }
+  .management-report .management-metrics div { padding: 6px; border-radius: 0; }
+  .management-report .management-metrics dd { font-size: 11pt; }
+  .management-report h2, .management-report h3 { break-after: avoid; }
+  .management-table { overflow: visible; border-radius: 0; }
+  .management-table thead { display: table-header-group; }
+  .management-table tr { break-inside: avoid; }
+  .management-table th, .management-table td { font-size: 8pt; padding: 5px; overflow-wrap: anywhere; }
+  .management-table td:first-child { min-width: 0; }
+  .management-report .management-issues { break-inside: auto; }
+}

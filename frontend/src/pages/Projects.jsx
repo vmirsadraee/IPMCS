@@ -1,3 +1,4 @@
+import { projectPermissions } from "../context/projectPermissions.js";
 import { apiFetch } from "../context/authContext.js";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -430,7 +431,7 @@ function Projects() {
                                 </button>
 
 
-                                <button
+                                {projectPermissions(project.access_level).edit && <button
                                   className="edit-button"
                                   onClick={() =>
                                     handleEdit(
@@ -439,10 +440,10 @@ function Projects() {
                                   }
                                 >
                                   {t("edit")}
-                                </button>
+                                </button>}
 
 
-                                {project.access_level !== "member" && (
+                                {projectPermissions(project.access_level).remove && (
                                 <button
                                   className="delete-button"
                                   onClick={() =>
