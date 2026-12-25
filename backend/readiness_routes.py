@@ -1,3 +1,5 @@
+from access_service import require_task_access
+from auth_routes import Principal, require_user
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -35,7 +37,10 @@ router = APIRouter()
 def create_task_dependency(
     dependency: TaskDependencyCreate,
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
+    require_task_access(db, user, dependency.predecessor_task_id)
+    require_task_access(db, user, dependency.successor_task_id)
     # -----------------------------------------
     # Self dependency
     # -----------------------------------------

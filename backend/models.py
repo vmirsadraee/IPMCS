@@ -895,6 +895,11 @@ class UserAccount(Base):
     password_hash = Column(String(256), nullable=False)
     failed_attempts = Column(Integer, nullable=False, default=0, server_default=text("0"))
     locked_until = Column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    role = Column(String(20), nullable=False, default="member", server_default=text("'member'"))
+
+    __table_args__ = (
+        CheckConstraint("role IN ('administrator','member')", name="ck_user_account_role"),
+    )
 
 
 class UserSession(Base):
@@ -903,3 +908,15 @@ class UserSession(Base):
     token_hash = Column(String(64), primary_key=True)
     user_id = Column(Integer, ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False, index=True)
     expires_at = Column(BigInteger, nullable=False, index=True)
+
+class ProjectMembership(Base):
+    """Project ownership or an explicitly granted full edit membership."""
+    __tablename__ = "project_memberships"
+
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    user_id = Column(Integer, ForeignKey("user_accounts.id", ondelete="CASCADE"), primary_key=True, index=True)
+    access_level = Column(String(12), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("access_level IN ('owner','member')", name="ck_project_membership_level"),
+    )

@@ -1,3 +1,5 @@
+from access_service import (begin_transaction, visible_projects, project_level, grant_owner)
+from auth_routes import Principal, require_user
 from datetime import datetime, timezone
 from sqlalchemy import func
 
@@ -6,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import get_db
 from models import (
-    Project,
+    Project, ProjectMembership,
     Task,
     TaskQuantity,
     TaskQuantityHistory,
@@ -55,12 +57,15 @@ router = APIRouter()
 )
 def get_projects(
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
-    return (
-        db.query(Project)
-        .order_by(Project.id)
-        .all()
-    )
+    projects = visible_projects(db, user).order_by(Project.id).all()
+    levels = {} if user.administrator else dict(db.query(
+        ProjectMembership.project_id, ProjectMembership.access_level
+    ).filter(ProjectMembership.user_id == user.id).all())
+    for project in projects:
+        project.access_level = "administrator" if user.administrator else levels[project.id]
+    return projects
 
 
 # -----------------------------------------
@@ -70,8 +75,9 @@ def get_projects(
 @router.get("/api/dashboard/summary")
 def dashboard_summary(
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
-    projects = db.query(Project).all()
+    projects = visible_projects(db, user).all()
 
     total_projects = len(projects)
 
@@ -119,6 +125,7 @@ def dashboard_summary(
 def create_project(
     project: ProjectCreate,
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
     # -----------------------------------------
     # Normalize project code
@@ -166,6 +173,7 @@ def create_project(
     db.add(new_project)
 
     try:
+        grant_owner(db, user, new_project)
         db.commit()
 
     except IntegrityError:
@@ -181,6 +189,7 @@ def create_project(
 
     db.refresh(new_project)
 
+    new_project.access_level = "administrator" if user.administrator else "owner"
     return new_project
 
 
@@ -195,6 +204,7 @@ def create_project(
 def create_project_setup(
     setup: ProjectSetupCreate,
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
     """
     Create the project and its initial top-level WBS
@@ -343,7 +353,7 @@ def create_project_setup(
         # Flush
         # -------------------------------------
 
-        db.flush()
+        grant_owner(db, user, new_project)
 
         # -------------------------------------
         # Create top-level WBS operations
@@ -398,6 +408,7 @@ def create_project_setup(
 
         db.refresh(new_project)
 
+        new_project.access_level = "administrator" if user.administrator else "owner"
         return new_project
 
     except IntegrityError as exc:
@@ -451,6 +462,7 @@ def update_project(
     project_id: int,
     project: ProjectCreate,
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
     existing_project = (
         db.query(Project)
@@ -490,6 +502,7 @@ def update_project(
             ),
         )
 
+    access_level = project_level(db, user, project_id)
     existing_project.code = project_code
     existing_project.name = project.name.strip()
     existing_project.description = project.description
@@ -515,6 +528,7 @@ def update_project(
 
     db.refresh(existing_project)
 
+    existing_project.access_level = access_level
     return existing_project
 
 
@@ -528,7 +542,7 @@ def delete_project(
     project_id: int,
     db: Session = Depends(get_db),
 ):
-    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    begin_transaction(db, True)
     existing_project = (
         db.query(Project)
         .filter(Project.id == project_id)
@@ -853,7 +867,7 @@ def get_project_network_schedule(project_id: int, db: Session = Depends(get_db))
 @router.post("/api/projects/{project_id}/schedule-forecast")
 def preview_project_forecast(project_id: int, payload: ForecastRequest, db: Session = Depends(get_db)):
     """POST only transports scenario inputs. Neither the scenario nor dates are written."""
-    db.connection().exec_driver_sql("BEGIN")  # coherent SQLite snapshot
+    begin_transaction(db)  # coherent SQLite snapshot
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(404, "Project not found")

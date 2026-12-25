@@ -47,7 +47,7 @@ class APIRegressionTests(unittest.TestCase):
         cls.client.__enter__()
         cls.addClassCleanup(cls.client.__exit__, None, None, None)
         from auth_routes import create_account
-        create_account("regression-admin", "Regression administrator", "temporary-test-password")
+        create_account("regression-admin", "Regression administrator", "temporary-test-password", role="administrator")
         login = cls.client.post("/api/auth/login", json={"username":"regression-admin", "password":"temporary-test-password"})
         if login.status_code != 200:
             raise RuntimeError(f"Regression login failed: {login.status_code}")

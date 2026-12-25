@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AuthContext, SESSION_EXPIRED } from "./authContext";
+import { AuthContext, SESSION_EXPIRED, setExpectedAccount } from "./authContext";
 import { useLanguage } from "./LanguageContext";
 
 async function auth(path, options) {
@@ -62,22 +62,42 @@ export default function AuthGate({ children }) {
   useEffect(()=>{
     const controller = new AbortController();
     auth("me",{signal:controller.signal}).then(user=>{
-      if(!controller.signal.aborted)setAccount(user);
+      if(!controller.signal.aborted){setExpectedAccount(user);setAccount(user);}
     }).catch(err=>{
       if(!controller.signal.aborted && err.status!==401)setError("authRequestFailed");
     }).finally(()=>{if(!controller.signal.aborted)setLoading(false);});
-    const expire=()=>{setAccount(null);setMessage("authExpired");setError("");};
+    const expire=()=>{setExpectedAccount(null);setAccount(null);setMessage("authExpired");setError("");};
     window.addEventListener(SESSION_EXPIRED,expire);
     return ()=>{controller.abort();window.removeEventListener(SESSION_EXPIRED,expire);};
   },[attempt]);
+
+  // Check a focused/idle workspace too, so another login or logout does
+  // not leave the old session's screen showing indefinitely.
+  useEffect(()=>{
+    if(!account)return;
+    const controller=new AbortController();
+    async function check(){
+      try{
+        const user=await auth("me",{signal:controller.signal});
+        if(!controller.signal.aborted && (user.username!==account.username || user.role!==account.role)){
+          setExpectedAccount(null);setAccount(null);setMessage("authExpired");
+        }
+      }catch(err){
+        if(!controller.signal.aborted&&err.status===401){setExpectedAccount(null);setAccount(null);setMessage("authExpired");}
+      }
+    }
+    window.addEventListener("focus",check);
+    const interval=window.setInterval(check,30000);
+    return ()=>{controller.abort();window.removeEventListener("focus",check);window.clearInterval(interval);};
+  },[account]);
 
   async function logout(){
     if(signingOut)return;
     setSigningOut(true);setError("");
     try{
-      await auth("logout",{method:"POST"});
-      setAccount(null);setMessage("");
-    }catch{setError("authLogoutFailed");}
+      await auth("logout",{method:"POST",headers:{"X-IPMCS-Account":account.username}});
+      setExpectedAccount(null);setAccount(null);setMessage("");
+    }catch(err){if(err.status===401){setExpectedAccount(null);setAccount(null);setMessage("authExpired");}else setError("authLogoutFailed");}
     finally{setSigningOut(false);}
   }
 
@@ -85,6 +105,6 @@ export default function AuthGate({ children }) {
   if(!account&&error)return <main className="auth-page"><section className="auth-card">
     <p role="alert">{t(error)}</p><button className="primary-button" type="button" onClick={()=>{setError("");setLoading(true);setAttempt(n=>n+1);}}>{t("workspaceRetry")}</button>
   </section></main>;
-  if(!account)return <Login message={message} onLogin={user=>{setAccount(user);setMessage("");}}/>;
-  return <AuthContext.Provider value={{account,logout,signingOut,error}}>{children}</AuthContext.Provider>;
+  if(!account)return <Login message={message} onLogin={user=>{setExpectedAccount(user);setAccount(user);setMessage("");}}/>;
+  return <AuthContext.Provider key={account.username} value={{account,logout,signingOut,error}}>{children}</AuthContext.Provider>;
 }

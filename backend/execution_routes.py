@@ -1,3 +1,5 @@
+from access_service import require_task_access, visible_project_ids
+from auth_routes import Principal, require_user
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from datetime import date, datetime
@@ -41,12 +43,13 @@ router = APIRouter()
 )
 def get_task_quantities(
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
-    return (
-        db.query(TaskQuantity)
-        .order_by(TaskQuantity.id)
-        .all()
-    )
+    query = db.query(TaskQuantity)
+    if not user.administrator:
+        query = query.join(Task, Task.id == TaskQuantity.task_id).filter(
+            Task.project_id.in_(visible_project_ids(user)))
+    return query.order_by(TaskQuantity.id).all()
 
 
 # -----------------------------------------
@@ -60,7 +63,9 @@ def get_task_quantities(
 def create_task_quantity(
     quantity: TaskQuantityCreate,
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
+    require_task_access(db, user, quantity.task_id)
     task = (
         db.query(Task)
         .filter(Task.id == quantity.task_id)

@@ -1,3 +1,4 @@
+from access_service import begin_transaction
 """Resource assignments and consumption costs, independent of physical progress."""
 from collections import defaultdict
 from datetime import date, datetime, timezone
@@ -95,7 +96,7 @@ def cost_cents(quantity_milli, rate_cents):
 
 
 def begin(db, project_id, write=False):
-    db.connection().exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+    begin_transaction(db, write)
     if db.get(Project, project_id) is None:
         raise HTTPException(404, "Project not found.")
 

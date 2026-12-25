@@ -4,6 +4,7 @@ const LanguageContext = createContext();
 
 const translations = {
   en: {
+    memberAccount: "Member",
     forecastDraftRetention: "Inputs are retained while this project is open. Results are recalculated when you return to Forecast. Nothing is saved to the project record.",
     authSignIn: "Sign in",
     authSignInHint: "Access your project control workspace.",
@@ -16,7 +17,7 @@ const translations = {
     authExpired: "Your session expired. Please sign in again.",
     authSignOut: "Sign out",
     authLogoutFailed: "Sign-out could not be completed. Try again.",
-    authLocalSetup: "First use: create a local administrator with the backend manage_users command.",
+    authLocalSetup: "First use: ask the administrator to create your local account.",
     overview: "Overview",
     wbs: "WBS",
     projectControlCenter: "Project control",
@@ -561,6 +562,7 @@ const translations = {
   },
 
   fa: {
+    memberAccount: "کاربر عادی",
     forecastDraftRetention: "مفروضات تا زمانی که این پروژه باز است حفظ می‌شوند و با بازگشت به پیش‌بینی، نتایج دوباره محاسبه می‌شوند. چیزی در اطلاعات پروژه ذخیره نمی‌شود.",
     authSignIn: "ورود به سیستم",
     authSignInHint: "ورود به محیط مدیریت و کنترل پروژه.",
@@ -573,7 +575,7 @@ const translations = {
     authExpired: "نشست شما منقضی شده است. دوباره وارد شوید.",
     authSignOut: "خروج",
     authLogoutFailed: "خروج انجام نشد. دوباره تلاش کنید.",
-    authLocalSetup: "برای اولین ورود، حساب مدیر را با دستور manage_users در بک‌اند ایجاد کنید.",
+    authLocalSetup: "برای اولین ورود، از مدیر بخواهید حساب کاربری شما را ایجاد کند.",
     overview: "نمای کلی",
     wbs: "ساختار شکست کار",
     projectControlCenter: "کنترل پروژه",

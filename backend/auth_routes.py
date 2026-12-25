@@ -1,10 +1,11 @@
-"""Local administrator authentication; opaque, revocable server-side sessions."""
+"""Local account authentication; opaque, revocable server-side sessions."""
 import hashlib
 import hmac
 import os
 import re
 import secrets
 import time
+from dataclasses import dataclass
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -60,8 +61,10 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_account(username: str, display_name: str, password: str, *, reset: bool = False):
+def create_account(username: str, display_name: str, password: str, *, reset: bool = False, role: str = "member"):
     """Called only by the local CLI (and tests); no public account setup endpoint."""
+    if role not in {"administrator", "member"}:
+        raise ValueError("Invalid account role.")
     username = normalize_username(username)
     display_name = display_name.strip()
     if not 1 <= len(display_name) <= 120:
@@ -79,7 +82,7 @@ def create_account(username: str, display_name: str, password: str, *, reset: bo
         else:
             if user is not None:
                 raise ValueError("User already exists; use reset-password if needed.")
-            db.add(UserAccount(username=username, display_name=display_name, password_hash=hashed))
+            db.add(UserAccount(username=username, display_name=display_name, password_hash=hashed, role=role))
         try:
             db.commit()
         except IntegrityError as exc:
@@ -96,10 +99,25 @@ def protect_origin(request: Request):
 
 
 def identity(user: UserAccount):
-    return {"username": user.username, "display_name": user.display_name, "role": "administrator"}
+    return {"username": user.username, "display_name": user.display_name, "role": user.role}
 
 
-def require_user(request: Request):
+@dataclass(frozen=True)
+class Principal:
+    id: int
+    username: str
+    display_name: str
+    role: str
+
+    @property
+    def administrator(self):
+        return self.role == "administrator"
+
+    def public(self):
+        return {"username": self.username, "display_name": self.display_name, "role": self.role}
+
+
+def require_user(request: Request) -> Principal:
     protect_origin(request)
     token = request.cookies.get(COOKIE, "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
@@ -112,7 +130,12 @@ def require_user(request: Request):
         )
         if user is None:
             raise HTTPException(401, "Authentication required.")
-        return identity(user)
+        expected = request.headers.get("X-IPMCS-Account")
+        if expected is not None and expected != user.username:
+            raise HTTPException(401, "Account changed. Sign in again.")
+        if user.role not in {"administrator", "member"}:
+            raise HTTPException(403, "Invalid account role.")
+        return Principal(user.id, user.username, user.display_name, user.role)
 
 
 class Credentials(BaseModel):
@@ -145,7 +168,9 @@ def login(credentials: Credentials, request: Request, response: Response):
             raise HTTPException(401, "Invalid username or password.")
         user.failed_attempts = 0
         user.locked_until = 0
-        db.execute(delete(UserSession).where(UserSession.expires_at <= now))
+        # One active session per identity. Other users' sessions are untouched.
+        db.execute(delete(UserSession).where(
+            (UserSession.expires_at <= now) | (UserSession.user_id == user.id)))
         # Rotate any session carried by this browser instead of retaining it.
         old = request.cookies.get(COOKIE)
         if old:
@@ -163,13 +188,15 @@ def login(credentials: Credentials, request: Request, response: Response):
 @router.get("/me")
 def me(request: Request, response: Response):
     response.headers["Cache-Control"] = "no-store"
-    return require_user(request)
+    return require_user(request).public()
 
 
 @router.post("/logout")
 def logout(request: Request, response: Response):
     protect_origin(request)
     token = request.cookies.get(COOKIE)
+    if request.headers.get("X-IPMCS-Account") is not None:
+        require_user(request)
     if token:
         with SessionLocal() as db:
             db.execute(delete(UserSession).where(UserSession.token_hash == token_hash(token)))

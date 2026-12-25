@@ -15,6 +15,7 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectResponse(BaseModel):
+    access_level: str | None = None
     id: int
     code: str
     name: str

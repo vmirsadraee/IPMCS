@@ -42,6 +42,75 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
+### Multi-user project isolation and extensible project roles --- 2026-12-25
+
+The user confirmed the login/workspace checkpoint was committed and
+pushed as `75ee612`, requested an important multi-user isolation test,
+and explicitly wants future middle-management roles without overbuilding.
+
+- The account's system role is separate from project membership.
+  System roles today: `administrator` and `member`. Administrators
+  intentionally see all projects. Members see only projects they own
+  or are explicitly granted. Creation (including the setup wizard)
+  makes the creator an owner in the same transaction. Existing
+  administrators retain access; legacy projects are not automatically
+  shared with newly created members.
+- `ProjectMembership` uses project/user keys and a distinct
+  `access_level` (owner or member). Both levels currently edit their
+  assigned project, including scheduling, execution and budget
+  acceptance; whole-project deletion remains owner/admin only,
+  subject to existing history safeguards. The model supports later
+  extension with project manager, middle manager, execution and
+  read-only roles via an additive role/permission migration. They are
+  **not** implemented yet. Do not equate middle management with global
+  administrator or WBS hierarchy with an authorization hierarchy.
+- `access_service.py` centralizes project visibility and API scope.
+  Authentication alone is insufficient. Every registered domain
+  route checks the owning project: list/dashboard scopes, direct
+  task and indirect execution/quantity/constraint/dependency IDs,
+  body references, resource and budget scope. Missing or inaccessible
+  direct IDs use the same 404. Unknown unscoped collections fail
+  closed. Authorization and member writes use the same SQLite
+  transaction; membership changes are serialized with writes.
+  Review every new route for nested object scope and future permissions.
+- Local trusted operator CLI: `create-user`, `list-users`,
+  `grant-project`, `revoke-project`, `list-access` in addition to
+  `create-admin` and `reset-password`. Revocation changes the next
+  protected request; an owner cannot be revoked. Password reset
+  does not elevate roles. No publicly accessible account admin API.
+- One active server session per account: a second successful login
+  invalidates the first session; other identities stay signed in.
+  Multiple tabs sharing the same browser cookie are one session,
+  not independent users. UI checks on focus and every 30 seconds.
+  Project requests carry the tab's expected identity to reject
+  stale-tab actions after switching users. A 401 clears the workspace.
+- Additive migration `4f9a2c81d605` on top of `3c5a9e71b842`
+  adds a constrained account role and project_memberships table.
+  It preserves old administrators, checks legacy cross-project
+  parent/dependency/resource references, and refuses downgrade
+  (which would remove the security boundary). Back up first;
+  never delete/recreate the database.
+- Verification: 32 existing API regression groups, five authentication
+  groups and two project-access integration groups passed (39 groups
+  total). The access test uses distinct logged-in member cookie jars,
+  tests all 47 ID-scoped domain operations in both directions
+  (94 direct cross-account requests denied), forged body and nested
+  IDs, project setup ownership, scoped global lists/dashboard, sharing,
+  immediate revocation, owner deletion, reset without privilege
+  escalation, concurrent account sessions and stale-tab rejection.
+  Migration on a copied reservoir DB preserved all 20 legacy tables
+  and rows other than the intentional new role; integrity and foreign
+  keys passed. Existing admin logged in and could view old projects;
+  a new member could not. All 14 frontend model tests and build
+  passed; six historical lint warnings, no errors.
+- Remaining limits: local CLI account management, no audit log or
+  role-specific read-only/approval controls yet, globally unique
+  project codes (duplicate-code conflicts can disclose that a code
+  is in use, not project contents), and no protection against trusted
+  OS operators reading the SQLite file. Not a public deployment
+  security certification. The user's independent browser acceptance
+  and migration are pending. No remote commit or user DB has changed.
+
 ### Local administrator login and Forecast usability --- 2026-12-25
 
 User noticed the previous header's user identifier was missing and that
@@ -67,8 +136,9 @@ local commit status was not yet confirmed.
   unauthorized responses return the workspace to the login form.
 - Login and logout are bilingual, the real account display name appears
   in the header, and the workspace is not shown until the session check
-  succeeds. All accounts created by the CLI are administrators with
-  access to all projects. This is a local-use login, not a production
+  succeeds. At this historical checkpoint all CLI-created accounts were
+  administrators; the multi-user milestone above supersedes this.
+  This is a local-use login, not a production
   identity/authorization solution; public deployment requires TLS,
   Secure cookies, a deployment proxy, security review, stronger abuse
   controls and explicit role/project authorization requirements.
@@ -987,14 +1057,13 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-GitHub commit `d46e64f` (Implement immutable cellular resource
-budgets and cost variance control) is the last confirmed clean pushed
-checkpoint. The user applied the workspace UX patch and reported the
-missing login and blocked Forecast. The login/Forecast follow-up patch
-is based on the applied UX patch, not bare d46e64f. The UX commit status
-is unconfirmed. Stop services, apply only if the patch checks cleanly,
-back up and migrate, create the local account and run tests before
-committing/pushing. Keep DB backups outside Git.
+GitHub commit `75ee612` (Improve project workspace and implement
+administrator authentication) is the last confirmed clean pushed
+checkpoint. This access-control patch is based on that checkpoint.
+Apply only after the clean apply-check, stop both services, back up
+SQLite, migrate and verify existing admin plus two distinct member
+accounts. Review the diff, test, then commit and push. The new
+patch has not been applied to the user's repository by this session.
 
 ### Git safety rules
 
@@ -1162,14 +1231,14 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Review/apply the login/Forecast patch on the workspace UX changes.
-Stop both development servers, back up the SQLite database, migrate
-to `3c5a9e71b842`, and create the local administrator using the CLI.
-Restart backend and Vite, test sign-in, project access, sign-out,
-Forecast inputs and tab switching, WBS editing and existing approved
-budget comparisons. Verify the unauthenticated API rejects requests,
-run both backend test files and frontend test/build/lint. Commit/push
-only after successful local checks.
+Apply and verify the multi-user project-isolation milestone.
+Stop both development servers, back up SQLite, migrate to
+`4f9a2c81d605`, confirm the existing administrator, create two ordinary
+test users, and open independent browser sessions. Verify own-project
+creation, direct URL/API denial, scoped dashboard, explicit sharing
+and revocation, and same-identity session rotation. Run all three
+backend test files and frontend test/build/lint. Commit/push only
+after successful local checks.
 
 Continue with a focused usability and release review: remaining
 project/task input workflows, clear reporting and export requirements,
@@ -1178,11 +1247,13 @@ reservoir demo. Preserve the cellular architecture and authoritative
 backend calculations. Do not silently overwrite accepted baselines,
 actual dates, or resource ledger records.
 
-Future objectives should be selected one at a time. Public holidays,
-custom calendars, negative lag, zero-duration milestones, earned
-value, resource leveling and multi-user project permissions remain
-deferred. Avoid splitting modules further unless a distinct
-responsibility or measurable maintenance problem justifies it.
+When the user defines organizational responsibilities, extend the
+separate membership/permission layer to middle management and
+role-specific edit/approval/view capabilities. Evaluate role-specific
+assignment and audit history before shared production use. Avoid
+premature organizational hierarchy and unnecessary new modules.
+Public holidays, custom calendars, negative lag, zero-duration
+milestones, earned value and resource leveling remain deferred.
 
 ## 7. Development Direction
 

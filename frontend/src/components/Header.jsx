@@ -24,7 +24,7 @@ export default function Header() {
       </div>
       <div className="workspace-account">
         <span className="workspace-account-avatar" aria-hidden="true">{Array.from(account.display_name).slice(0,2).join("").toUpperCase()}</span>
-        <span className="workspace-account-name"><strong dir="auto">{account.display_name}</strong><small>{t("administrator")}</small></span>
+        <span className="workspace-account-name"><strong dir="auto">{account.display_name}</strong><small>{t(account.role==="administrator"?"administrator":"memberAccount")}</small></span>
         <button type="button" className="secondary-button" disabled={signingOut} onClick={logout}>{t("authSignOut")}</button>
       </div>
       {error&&<span className="auth-warning" role="alert">{t(error)}</span>}

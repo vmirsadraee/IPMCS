@@ -59,7 +59,7 @@ class AuthenticationTests(unittest.TestCase):
         from database import SessionLocal
         from models import UserAccount, UserSession
         from sqlalchemy import select
-        self.create("account-a","Vahid Test","synthetic-testing-secret")
+        self.create("account-a","Vahid Test","synthetic-testing-secret",role="administrator")
         self.assertEqual(self.login("account-a","wrong-password").status_code,401)
         response=self.login("ACCOUNT-A")
         self.assertEqual(response.status_code,200)

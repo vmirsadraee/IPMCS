@@ -178,13 +178,18 @@ class CellSchedule:
 
 
 class CellProgress:
-    def __init__(self, db: Session, project_id: int | None = None):
+    def __init__(self, db: Session, project_id: int | None = None, *, project_ids=None):
         query = db.query(Task)
         quantities = db.query(TaskQuantity.task_id, func.max(TaskQuantity.id).label("latest_id"))
         if project_id is not None:
             query = query.filter(Task.project_id == project_id)
             quantities = quantities.join(Task, Task.id == TaskQuantity.task_id).filter(
                 Task.project_id == project_id
+            )
+        elif project_ids is not None:
+            query = query.filter(Task.project_id.in_(project_ids))
+            quantities = quantities.join(Task, Task.id == TaskQuantity.task_id).filter(
+                Task.project_id.in_(project_ids)
             )
         self.tasks = query.order_by(Task.id).all()
         self.children = defaultdict(list)

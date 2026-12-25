@@ -1,3 +1,5 @@
+from access_service import begin_transaction, project_level, require_task_access, visible_project_ids
+from auth_routes import Principal, require_user
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from database import get_db
@@ -47,8 +49,9 @@ def serialize_task(task: Task, cells: CellProgress):
 )
 def get_tasks(
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
-    cells = CellProgress(db)
+    cells = CellProgress(db, project_ids=None if user.administrator else visible_project_ids(user))
     return [serialize_task(task, cells) for task in cells.tasks]
 
 
@@ -63,9 +66,13 @@ def get_tasks(
 def create_task(
     task: TaskCreate,
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
     # Serialize leaf-to-composite validation with resource assignments.
-    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    begin_transaction(db, True)
+    project_level(db, user, task.project_id)
+    if task.parent_task_id is not None:
+        require_task_access(db, user, task.parent_task_id)
     # -----------------------------------------
     # Check project
     # -----------------------------------------
@@ -166,8 +173,11 @@ def update_task(
     task_id: int,
     task: TaskUpdate,
     db: Session = Depends(get_db),
+    user: Principal = Depends(require_user),
 ):
-    db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    begin_transaction(db, True)
+    if task.parent_task_id is not None:
+        require_task_access(db, user, task.parent_task_id)
     # -----------------------------------------
     # Find task
     # -----------------------------------------

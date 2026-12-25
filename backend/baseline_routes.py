@@ -1,3 +1,4 @@
+from access_service import begin_transaction
 """Review and explicitly accept immutable project schedule versions."""
 from datetime import date, datetime, timezone
 from typing import Literal
@@ -55,7 +56,7 @@ def begin(db, write=False):
     # SQLite's legacy transaction mode does not start a DB read transaction
     # on SELECT. Explicitly hold a coherent snapshot; serialize acceptance
     # with schedule edits and other version creation before any reads.
-    db.connection().exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+    begin_transaction(db, write)
 
 
 @router.get("")

@@ -442,6 +442,7 @@ function Projects() {
                                 </button>
 
 
+                                {project.access_level !== "member" && (
                                 <button
                                   className="delete-button"
                                   onClick={() =>
@@ -452,6 +453,7 @@ function Projects() {
                                 >
                                   {t("delete")}
                                 </button>
+                                )}
 
                               </div>
 
