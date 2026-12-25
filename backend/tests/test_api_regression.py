@@ -61,6 +61,134 @@ class APIRegressionTests(unittest.TestCase):
             "project_id": project_id, "code": code, "name": code, **fields,
         })
 
+    def test_cost_budget_versions_and_reconciliation(self):
+        from datetime import datetime, timezone
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        pid = self.project("BUDGET-VERSIONS")["id"]
+        root = self.task(pid,"R",weight=100)
+        sub = self.task(pid,"SUB",parent_task_id=root["id"],weight=100)
+        a = self.task(pid,"A",parent_task_id=sub["id"],weight=100,progress=40)
+        b = self.task(pid,"B",parent_task_id=sub["id"],weight=0,include_in_progress=False)
+        url = f"/api/projects/{pid}/resources"
+        budget = f"/api/projects/{pid}/cost-budgets"
+        self.assertEqual(self.request("GET",budget+"/preview")["status"],"blocked")
+        self.request("PUT",url+"/settings",{"currency":"IRR"})
+        cat = {"code":"STEEL","name":"Steel","category":"material","unit":"t"}
+        r = self.request("POST",url+"/catalog",cat,201)
+        lab = self.request("POST",url+"/catalog",{"code":"LAB","name":"Labor","category":"labor","unit":"h"},201)
+        def alloc(task,rid,q,rate):
+            return self.request("POST",url+"/plans",{"task_id":task["id"],"resource_id":rid,
+                "quantity":q,"rate":rate},201)["id"]
+        pa = alloc(a,r["id"],"60","340000000")
+        pb = alloc(b,lab["id"],"100","500000")
+        def book(plan_id,ref,q,rate):
+            return self.request("POST",url+f"/plans/{plan_id}/usage",{"usage_date":datetime.now(timezone.utc).date().isoformat(),
+                "reference":ref,"quantity":q,"rate":rate},201)
+        review = self.request("GET",budget+"/preview")
+        self.assertFalse(review["snapshot"]["partial"])
+        self.assertEqual(review["snapshot"]["budget_cost"],"20450000000.00")
+        act=book(pa,"INV","24","350000000")
+        # Actual booking/progress do not invalidate a budget review.
+        self.request("PUT",f"/api/tasks/{a['id']}",{"progress":50})
+        self.assertEqual(self.request("GET",budget+"/preview")["digest"],review["digest"])
+        payload = {"title":"V1","reason":"Approved scope","expected_digest":review["digest"],"expected_latest_version":0}
+        # Concurrent acceptance: exactly one version committed.
+        barrier = Barrier(2)
+        def accept():
+            barrier.wait()
+            return self.client.post(budget,json=payload).status_code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs=[pool.submit(accept) for _ in range(2)]
+            self.assertEqual(sorted(job.result() for job in jobs),[201,409])
+        self.assertEqual(len(self.request("GET",budget)),1)
+        self.request("POST",budget,{**payload,"expected_latest_version":1},409)
+        self.request("PUT",url+f"/plans/{pa}",{"quantity":"70","rate":"330000000"})
+        self.request("DELETE",url+f"/plans/{pb}")
+        self.request("DELETE",url+f"/catalog/{lab['id']}",status=409)
+        self.request("PUT",url+f"/catalog/{lab['id']}",{"code":"LAB","name":"Labor","category":"labor","unit":"day"},409)
+        self.assertTrue(next(r for r in self.request("GET",url)["resources"] if r["id"]==lab["id"])["identity_locked"])
+        # New resource at an existing cell is outside V1. New cell also outside.
+        px=alloc(a,lab["id"],"10","50")
+        book(px,"HOURS","2","60")
+        c=self.task(pid,"C",weight=0,include_in_progress=False)
+        pc=alloc(c,r["id"],"10","5")
+        book(pc,"OTHER","1","5")
+        # Move A to a new summary; accepted hierarchy retains original grouping.
+        newroot=self.task(pid,"NEW",weight=0,include_in_progress=False)
+        self.request("PUT",f"/api/tasks/{a['id']}",{"parent_task_id":newroot["id"]})
+        v1=self.request("GET",budget+"/1")
+        self.assertEqual(v1["snapshot"],review["snapshot"])
+        comp=v1["comparison"]
+        self.assertEqual(comp["summary"],{
+            "budget_cost":"20450000000.00","matched_plan_cost":"23100000000.00",
+            "matched_actual_cost":"8400000000.00","plan_change":"2650000000.00",
+            "unspent_budget":"12050000000.00","current_plan_cost":"23100000550.00",
+            "actual_cost":"8400000125.00","outside_budget_plan":"550.00","outside_budget_actual":"125.00"})
+        self.assertEqual(comp["removed_allocation_count"],1)
+        self.assertGreater(comp["changed_cell_count"],0)
+        self.assertEqual(comp["new_cell_count"],2)
+        self.assertEqual(len(comp["outside_budget"]),2)
+        frozen_cells={row["task_id"]:row for row in comp["cells"]}
+        self.assertEqual(frozen_cells[root["id"]]["matched_actual_cost"],"8400000000.00")
+        self.assertNotIn(newroot["id"],frozen_cells)
+        self.request("POST",url+f"/usage/{act['id']}/void",{"reason":"Correction"})
+        self.assertEqual(self.request("GET",budget+"/1")["comparison"]["summary"]["matched_actual_cost"],"0.00")
+        self.assertEqual(self.request("GET",budget+"/1")["snapshot"],review["snapshot"])
+        self.request("POST",budget,{**payload,"expected_latest_version":1},409)
+        revised=self.request("GET",budget+"/preview")
+        self.assertTrue(revised["snapshot"]["partial"]) # B now unallocated
+        second={**payload,"expected_digest":revised["digest"],"expected_latest_version":1,"title":"V2"}
+        self.request("POST",budget,second,409)
+        self.request("POST",budget,{**second,"allow_partial":True},201)
+        self.assertEqual([x["version"] for x in self.request("GET",budget)],[2,1])
+        self.assertEqual(self.request("GET",budget+"/1")["snapshot"],review["snapshot"])
+        self.assertEqual(self.request("GET",budget+"/2")["comparison"]["summary"]["outside_budget_actual"],"0.00")
+        other=self.project("BUDGET-OTHER")["id"]
+        self.request("GET",f"/api/projects/{other}/cost-budgets/1",status=404)
+        self.request("DELETE",f"/api/projects/{pid}",status=409)
+
+    def test_cost_budget_exact_scope_and_integrity(self):
+        from decimal import Decimal
+        from models import ProjectCostBaseline
+        pid=self.project("BUDGET-EXACT")["id"]
+        a=self.task(pid,"A")
+        # Empty weighted cell is an explicit incomplete scope, not a free cell.
+        b=self.task(pid,"DRAFT",progress_type="weighted")
+        url=f"/api/projects/{pid}/resources"
+        budget=f"/api/projects/{pid}/cost-budgets"
+        self.request("PUT",url+"/settings",{"currency":"IRR"})
+        r=self.request("POST",url+"/catalog",{"code":"R","name":"Resource","category":"material","unit":"kg"},201)
+        payload={"task_id":a["id"],"resource_id":r["id"],"quantity":"123456789012.345","rate":"12345678901.23"}
+        p=self.request("POST",url+"/plans",payload,201)
+        old=self.request("GET",budget+"/preview")
+        self.assertEqual(old["snapshot"]["placeholder_task_ids"],[b["id"]])
+        self.assertEqual(old["snapshot"]["budget_cost"],format((Decimal(payload["quantity"])*Decimal(payload["rate"])).quantize(Decimal(".01")),"f"))
+        accept={"title":"Partial","reason":"Test","expected_digest":old["digest"],"expected_latest_version":0,"allow_partial":True}
+        self.request("PUT",url+f"/plans/{p['id']}",{"quantity":"0.001","rate":"5"})
+        self.request("POST",budget,accept,409)
+        ready=self.request("GET",budget+"/preview")
+        self.assertEqual(ready["snapshot"]["budget_cost"],"0.01")
+        self.request("POST",budget,{**accept,"expected_digest":ready["digest"],"allow_partial":"true"},422)
+        self.request("POST",budget,{**accept,"expected_digest":ready["digest"]},201)
+        self.request("DELETE",url+f"/plans/{p['id']}")
+        self.request("PUT",url+"/settings",{"currency":"EUR"},409)
+        self.request("DELETE",url+f"/catalog/{r['id']}",status=409)
+        result=self.request("GET",budget+"/1")
+        self.assertEqual(result["comparison"]["summary"]["plan_change"],"-0.01")
+        self.assertEqual(result["comparison"]["summary"]["unspent_budget"],"0.01")
+        # Recreated same stable cell/resource matches the same budget line.
+        self.request("POST",url+"/plans",{**payload,"quantity":"0.002","rate":"5"},201)
+        result=self.request("GET",budget+"/1")
+        self.assertEqual(result["comparison"]["summary"]["matched_plan_cost"],"0.01")
+        self.assertEqual(result["comparison"]["removed_allocation_count"],0)
+        # Integrity failure is rejected rather than silently used.
+        with self.SessionLocal() as db:
+            row=db.query(ProjectCostBaseline).filter_by(project_id=pid,version=1).one()
+            row.snapshot={**row.snapshot,"budget_cost":"0.02"}
+            db.commit()
+        self.request("GET",budget+"/1",status=409)
+
     def test_resource_cost_lifecycle_and_cell_rollup(self):
         from datetime import datetime, timedelta, timezone
         from models import TaskResourceUsage

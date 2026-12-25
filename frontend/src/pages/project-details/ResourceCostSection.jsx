@@ -76,9 +76,143 @@ function CostView({ data, t }) {
   </>;
 }
 
+function CostBudgetView({ projectId, t }) {
+  const url = `${SCHEDULE_API}/projects/${projectId}/cost-budgets`;
+  const [versions,setVersions] = useState(null);
+  const [version,setVersion] = useState("");
+  const [detail,setDetail] = useState(null);
+  const [preview,setPreview] = useState(null);
+  const [title,setTitle] = useState("");
+  const [reason,setReason] = useState("");
+  const [partial,setPartial] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+  const [refresh,setRefresh] = useState(0);
+  const [parent,setParent] = useState(null);
+  const [level,setLevel] = useState("roots");
+  const [leaf,setLeaf] = useState(null);
+  useEffect(()=>{
+    const abort = new AbortController();
+    fetch(url,{signal:abort.signal}).then(readResourceResponse).then(rows=>{
+      if(!abort.signal.aborted){setVersions(rows);setVersion(v=>rows.some(r=>String(r.version)===v)?v:String(rows[0]?.version??""));}
+    }).catch(err=>{if(!abort.signal.aborted)setError(err.message);});
+    return ()=>abort.abort();
+  },[url,refresh]);
+  useEffect(()=>{
+    if(!version)return;
+    const abort = new AbortController();
+    fetch(`${url}/${version}`,{signal:abort.signal}).then(readResourceResponse).then(row=>{
+      if(!abort.signal.aborted)setDetail(row);
+    }).catch(err=>{if(!abort.signal.aborted)setError(err.message);});
+    return ()=>abort.abort();
+  },[url,version,refresh]);
+  async function review(){
+    setBusy(true);setError("");setPreview(null);setPartial(false);
+    try {setPreview(await readResourceResponse(await fetch(url+"/preview")));}
+    catch(err){setError(err.message);}
+    finally{setBusy(false);}
+  }
+  async function accept(event){
+    event.preventDefault();
+    if(busy||!preview?.digest||!window.confirm(t("budgetConfirm")))return;
+    setBusy(true);setError("");
+    try {
+      const row=await readResourceResponse(await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({title,reason,allow_partial:partial,expected_digest:preview.digest,expected_latest_version:preview.latest_version})}));
+      setPreview(null);setTitle("");setReason("");setPartial(false);setDetail(null);
+      setVersion(String(row.version));setParent(null);setLeaf(null);setRefresh(n=>n+1);
+    } catch(err){setError(err.message);setPreview(null);}
+    finally{setBusy(false);}
+  }
+  const view=detail&&String(detail.version)===version?detail:null;
+  const c=view?.comparison;
+  const selected=c?.cells.find(row=>row.task_id===parent);
+  const selectedLeaf=c?.cells.find(row=>row.task_id===leaf);
+  const rows=(c?.cells??[]).filter(row=>level==="leaves"?row.execution_leaf:row.parent_task_id===(selected?.task_id??null));
+  const previewNames=new Map((preview?.snapshot.cells??[]).map(row=>[row.task_id,row]));
+  const money=(label,value)=><div key={label}><small>{t(label)}</small><strong>{number(value)}</strong></div>;
+  const coverage=snap=><bdi>{snap.covered_leaf_count} / {snap.leaf_count}</bdi>;
+  return <>
+    <p className="schedule-note">{t("budgetMethod")}</p>
+    {error&&<p role="alert" className="task-edit-error">{error}</p>}
+    <div className="resource-controls">
+      <label>{t("budgetVersion")}<select value={version} disabled={busy} onChange={e=>{setVersion(e.target.value);setParent(null);setLeaf(null);setError("");}}>
+        <option value="">{t("budgetNoVersion")}</option>
+        {(versions??[]).map(v=><option key={v.version} value={v.version}>V{v.version} · {v.title}</option>)}
+      </select></label>
+      <button type="button" className="resource-primary" disabled={busy} onClick={review}>{t("budgetReview")}</button>
+      <button type="button" disabled={busy} onClick={()=>{setPreview(null);setDetail(null);setError("");setRefresh(n=>n+1);}}>{t("baselineRefresh")}</button>
+    </div>
+    {preview&&<section className="resource-budget-preview">
+      <h3>{t("budgetPreview")}</h3>
+      <div className="resource-metrics">
+        {money("budgetCost",preview.snapshot.budget_cost)}
+        <div><small>{t("resourceAssignedCoverage")}</small><strong>{coverage(preview.snapshot)}</strong></div>
+        <div><small>{t("budgetAllocations")}</small><strong>{preview.snapshot.plans.length}</strong></div>
+      </div>
+      {preview.status==="blocked"&&<p className="resource-warning">{t("budgetEmpty")}</p>}
+      {preview.snapshot.partial&&<p className="resource-warning">{t("budgetPartial")} · {t("budgetMissingCells")}: {preview.snapshot.missing_task_ids.length} · {t("budgetPlaceholders")}: {preview.snapshot.placeholder_task_ids.length}</p>}
+      <Table label={t("budgetPreview")} columns={["scheduleActivity","resourceName","resourceUnit","resourcePlanQuantity","resourcePlanRate","budgetCost"].map(t)}
+        rows={preview.snapshot.plans.map(p=>({id:`${p.task_id}-${p.resource_id}`,cells:[<bdi key="cell">{name(previewNames.get(p.task_id))}</bdi>,name(p.resource),p.resource.unit,number(p.quantity),number(p.rate),number(p.planned_cost)]}))}/>
+      {preview.snapshot.partial&&<details><summary>{t("budgetIncompleteList")}</summary><ul>
+        {[...preview.snapshot.missing_task_ids,...preview.snapshot.placeholder_task_ids].map(id=><li key={id}><bdi>{name(previewNames.get(id))}</bdi></li>)}
+      </ul></details>}
+      <form className="resource-form" onSubmit={accept}><fieldset disabled={busy}>
+        <label>{t("budgetTitle")}<input required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/></label>
+        <label>{t("budgetReason")}<input required maxLength={2000} value={reason} onChange={e=>setReason(e.target.value)}/></label>
+        {preview.snapshot.partial&&<label className="resource-budget-check"><input type="checkbox" checked={partial} onChange={e=>setPartial(e.target.checked)}/>{t("budgetAllowPartial")}</label>}
+        <button type="submit" className="resource-primary" disabled={preview.status!=="ready"||(preview.snapshot.partial&&!partial)}>{t("budgetAccept")}</button>
+        <button type="button" onClick={()=>setPreview(null)}>{t("cancel")}</button>
+      </fieldset></form>
+    </section>}
+    {(!versions&&!error||version&&!view&&!error)?<p role="status">{t("networkLoading")}</p>:null}
+    {view&&<>
+      <h3>V{view.version} · {view.title}</h3>
+      <p className="schedule-note">{t("budgetAcceptedAt")}: <bdi>{view.accepted_at}</bdi> · {view.reason} · {view.snapshot.currency} · {t("resourceAssignedCoverage")}: {coverage(view.snapshot)}</p>
+      {view.snapshot.partial&&<p className="resource-warning">{t("budgetPartial")}</p>}
+      <div className="resource-metrics">
+        {money("budgetCost",c.summary.budget_cost)}
+        {money("resourcePlanCost",c.summary.current_plan_cost)}
+        {money("resourceActualCost",c.summary.actual_cost)}
+        {money("budgetPlanChange",c.summary.plan_change)}
+        {money("budgetMatchedActual",c.summary.matched_actual_cost)}
+        {money("budgetUnspent",c.summary.unspent_budget)}
+        {money("budgetOutsidePlan",c.summary.outside_budget_plan)}
+        {money("budgetOutsideActual",c.summary.outside_budget_actual)}
+      </div>
+      <p className="schedule-note">{t("budgetComparisonNote")}</p>
+      {(c.changed_cell_count>0||c.new_cell_count>0||c.removed_allocation_count>0)&&<p className="resource-warning">
+        {t("budgetScopeChanged")} · {t("budgetChangedCells")}: {c.changed_cell_count} · {t("budgetNewCells")}: {c.new_cell_count} · {t("budgetRemovedAllocations")}: {c.removed_allocation_count}
+      </p>}
+      {c.current_coverage.assigned_leaf_count<c.current_coverage.leaf_count&&<p className="resource-warning">{t("resourcePartialCoverage")}</p>}
+      <div className="resource-controls">
+        <label>{t("varianceView")}<select value={level} onChange={e=>{setLevel(e.target.value);setParent(null);setLeaf(null);}}>
+          <option value="roots">{t("varianceHierarchy")}</option><option value="leaves">{t("varianceLeaves")}</option></select></label>
+        {level==="roots"&&selected&&<><button type="button" onClick={()=>{setParent(null);setLeaf(null);}}>{t("varianceProject")}</button>
+          <button type="button" onClick={()=>{setParent(selected.parent_task_id);setLeaf(null);}}>{t("varianceUp")}</button><strong><bdi>{name(selected)}</bdi></strong></>}
+      </div>
+      <Table label={t("budgetFrozenHierarchy")} columns={["scheduleActivity","budgetCost","budgetMatchedPlan","budgetMatchedActual","budgetPlanChange","budgetUnspent"].map(t)}
+        rows={rows.map(row=>({id:row.task_id,cells:[
+          (row.composite&&level==="roots")||row.execution_leaf?
+            <button key="cell" type="button" className="resource-link" onClick={()=>{if(row.composite){setParent(row.task_id);setLeaf(null);}else setLeaf(row.task_id);}}><bdi>{name(row)}</bdi> ›</button>:<bdi key="cell">{name(row)}</bdi>,
+          number(row.budget_cost),number(row.matched_plan_cost),number(row.matched_actual_cost),number(row.plan_change),number(row.unspent_budget)]}))}/>
+      {selectedLeaf&&<>
+        <h3>{t("budgetAllocations")} · <bdi>{name(selectedLeaf)}</bdi></h3>
+        <Table label={t("budgetAllocations")} columns={["resourceName","resourceUnit","budgetQuantity","budgetRate","resourcePlanQuantity","resourcePlanRate","resourceActualQuantity","budgetCost","budgetMatchedPlan","budgetMatchedActual","status"].map(t)}
+          rows={c.allocations.filter(p=>p.task_id===leaf).map(p=>({id:p.resource_id,cells:[name(p.resource),p.resource.unit,number(p.quantity),number(p.rate),number(p.current_quantity),number(p.current_rate),number(p.actual_quantity),number(p.budget_cost),number(p.matched_plan_cost),number(p.matched_actual_cost),t(p.allocation_removed?"budgetRemoved":"resourceActive")]}))}/>
+        {!c.allocations.some(p=>p.task_id===leaf)&&<p className="schedule-note">{t("budgetNoAllocations")}</p>}
+      </>}
+      <h3>{t("budgetOutsideAllocations")} ({c.outside_budget.length})</h3>
+      {c.outside_budget.length?<Table label={t("budgetOutsideAllocations")} columns={["scheduleActivity","resourceName","resourceUnit","resourcePlanCost","resourceActualCost"].map(t)}
+        rows={c.outside_budget.map(p=>({id:p.id,cells:[name(p.cell),name(p.resource),p.resource.unit,number(p.planned_cost),number(p.actual_cost)]}))}/>:<p className="schedule-note">{t("budgetNoOutside")}</p>}
+    </>}
+  </>;
+}
+
 export default function ResourceCostSection({ projectId, mode, t }) {
   const url = `${SCHEDULE_API}/projects/${projectId}/resources`;
   const [data,setData] = useState(null);
+  const [costTab,setCostTab] = useState("live");
   const [error,setError] = useState("");
   const [notice,setNotice] = useState("");
   const [busy,setBusy] = useState(false);
@@ -138,7 +272,7 @@ export default function ResourceCostSection({ projectId, mode, t }) {
   const activePlan = plans.find(p=>p.id===usagePlan);
   const assignedResource = resourceById.get(activePlan?.resource_id);
   const activeHistory = history?.planId===usagePlan && history?.offset===historyOffset ? history : null;
-  const resourceIsAssigned = id => data.plans.some(p=>p.resource_id===id);
+  const resourceIsAssigned = id => data.resources.some(r=>r.id===id&&r.identity_locked);
   const qtyInput = (draft, setter, key="quantity", actual=false) =>
     <input required type="number" dir="ltr" step=".001" min={actual?".001":"0"} value={draft[key]} onChange={e=>setter({...draft,[key]:e.target.value})}/>;
   const rateInput = (draft,setter) =>
@@ -160,7 +294,13 @@ export default function ResourceCostSection({ projectId, mode, t }) {
         </form>
       </div>
       {!data.currency ? <p className="resource-warning">{t("resourceCurrencyRequired")}</p> : mode==="costs" ?
-        <CostView data={data} t={t}/> : <>
+        <>
+        <div className="resource-controls" aria-label={t("costs")}>
+          <button type="button" aria-pressed={costTab==="live"} className={costTab==="live"?"resource-primary":""} onClick={()=>setCostTab("live")}>{t("budgetLiveCosts")}</button>
+          <button type="button" aria-pressed={costTab==="budget"} className={costTab==="budget"?"resource-primary":""} onClick={()=>setCostTab("budget")}>{t("budgetVersion")}</button>
+        </div>
+        {costTab==="live"?<CostView data={data} t={t}/>:<CostBudgetView projectId={projectId} t={t}/>}
+        </> : <>
       <p className="schedule-note">{t("resourceMethod")}</p>
       <h3>{t("resourceCatalog")}</h3>
       <form className="resource-form" onSubmit={e=>{

@@ -42,6 +42,71 @@ functionally verified.
   is missing.
 - Backend remains the authoritative calculation source.
 
+### Immutable cellular resource budgets --- 2026-12-24
+
+Built on confirmed clean, pushed checkpoint `351176f` (resource
+allocation and consumption cost control). User verified usage entry
+and voiding in the reservoir demo. This milestone adds one independent
+cost-budget version table plus a focused API and Costs subview.
+
+- Review the current resource plan, then explicitly accept a uniquely
+  versioned snapshot with a title and reason. Freeze the currency,
+  cellular hierarchy, resource identities, quantities, rates and exact
+  line costs. Usage and physical progress do not affect the approval
+  digest. The current plan remains editable. Stale reviews, concurrent
+  version changes and duplicate latest versions are rejected.
+- Empty plans cannot be accepted. A budget missing execution-cell
+  allocations or containing empty weighted placeholders is partial and
+  requires explicit acknowledgement. Allocation coverage is not proof
+  that all resource quantities/rates or indirect costs are complete.
+- Comparison matches stable cell/resource pairs, preserves the accepted
+  hierarchy even after reparenting, and reports removed allocations,
+  changed/new cells, and current allocation lines outside the accepted
+  scope separately. Current full plan and actual reconcile exactly to
+  the matched plus outside-scope amounts. Budget-minus-matched-actual
+  is only an unspent recorded-budget balance, not savings, final cost
+  forecast or earned-value cost variance. No cost is derived from
+  physical progress, and no transaction is rewritten. Voided usage is
+  excluded by the existing ledger.
+- Accepted budgets are immutable through the API. Resource identity
+  and currency remain protected even if current allocations are later
+  removed. Project deletion is blocked when approved budget history
+  exists. Resource labels may still be corrected; frozen labels persist.
+- `GET /api/projects/{id}/cost-budgets` lists versions, `GET .../preview`
+  reviews the current plan, `POST .../cost-budgets` accepts a version
+  with expected digest/latest version and partial acknowledgement, and
+  `GET .../{version}` shows the frozen document and live comparison.
+  All reads and acceptance use a coherent SQLite transaction.
+- Additive migration `91d6f7a20c43` from `ab41c72f0e29` creates
+  only `project_cost_baselines`; its downgrade refuses accepted
+  budget data. No automatic budget is accepted in the user's DB.
+- Costs has Current costs and Approved budgets views, review and
+  acceptance form, selected-version metrics, drilldown in the frozen
+  hierarchy, leaf resource details and outside-budget lines.
+
+Verification in isolated databases: 32 API regression groups passed
+(30 existing plus two for budget acceptance, review integrity, concurrent
+acceptance, exact arithmetic, version scope, reparenting, catalog and
+currency guards, and reconciliation after voiding). Eight frontend
+model tests and the production build passed; lint retained the six
+pre-existing warnings, with no new warnings or errors. Migration from
+a copy of the resource demo preserved every row in the 17 existing
+non-version tables; SQLite integrity and FK checks passed. Downgrade
+with an accepted budget correctly refused. The local browser workflow
+still requires user confirmation.
+
+Synthetic demo check: V1 recorded partial budget 87,111,000,000 IRR,
+9/30 execution leaves and 11 allocation lines; actual 13,869,200,000 IRR.
+Revising the planned floor rebar rate from 340,000,000 to 345,000,000
+IRR/t at 60 t increases the current plan by 300,000,000 IRR; the
+accepted budget and actual remain fixed. This change was performed only
+on the isolated test database and restored there. No user DB change.
+
+Deferred: time-phased budgets, earned value, resource/capacity leveling,
+commitments, payments, indirect cost accounting, and legal/contractual
+approval or multi-user authorization. Prioritize user experience and
+display after review and commit, rather than adding specialist modules.
+
 ### Cellular resource and consumption-cost foundation --- 2026-12-24
 
 Built on confirmed clean, pushed checkpoint `bedb7d4`. Priority agreed
@@ -817,13 +882,12 @@ calculation, duration changes, and manual planned finish.
 
 ## 3. Current Git Working Tree
 
-GitHub commit `bedb7d4` (Implement cellular forecast and variance
-analysis) is the confirmed pushed checkpoint. User confirmed 27 API
-regression groups, eight frontend tests, successful build, and the
-Forecast and variance demo UI including scenario sensitivity. The new
-resource/cost foundation patch is incremental on this checkpoint.
-It requires the additive migration `ab41c72f0e29` and is pending local
-review and commit. Keep the demo DB and standalone seed script outside Git.
+GitHub commit `351176f` (Implement cellular resource allocation and
+consumption cost control) is the confirmed clean pushed checkpoint.
+The user confirmed the resource/actual cost workflows including booking
+and voiding. The current incremental cost-budget patch is pending local
+review, migration `91d6f7a20c43`, commit and push. Keep database
+backups and standalone deployment scripts outside Git.
 
 ### Git safety rules
 
@@ -991,13 +1055,17 @@ fix only if justified and keep the change narrow.
 
 ## 6. Next Steps
 
-Apply the resource/cost foundation patch on bedb7d4, back up and migrate
-the local DB, optionally seed the demo costs, check the Resources and
-Costs workflows and review/commit/push. Prioritize a practical resource
-and cost workflow (scope, rate and quantity changes, completeness and
-cost-plan acceptance/period controls when agreed) before broad display
-and UX refinements. Continue targeted engineering regressions; no
-unrequested independent decision-support layer. Never silently replace
+Review/apply the budget patch on `351176f`, stop the backend,
+back up and migrate the DB, then verify the partial budget demo,
+frozen version and current-plan revision behavior. Commit/push
+only after successful local checks.
+
+Next agreed priority: the presentation and ease of use. Start with
+a focused UX review of Project Details, navigation, WBS, Schedule,
+Resources, Costs and reports. Retain the existing project-control
+logic, and improve discoverability of actions (including scrolling
+to the resource usage form), responsive layouts, table readability,
+language consistency and informative errors. Do not silently replace
 accepted baselines, overwrite actual dates or conflate cost with
 physical progress.
 

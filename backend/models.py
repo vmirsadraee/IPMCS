@@ -863,3 +863,20 @@ class TaskResourceUsage(Base):
         CheckConstraint("(voided_at IS NULL AND void_reason IS NULL) OR "
                         "(voided_at IS NOT NULL AND void_reason IS NOT NULL)", name="ck_resource_void_pair"),
     )
+
+
+class ProjectCostBaseline(Base):
+    """Accepted resource-budget version, independent of the schedule baseline."""
+    __tablename__ = "project_cost_baselines"
+    id = Column(Integer, primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False)
+    version = Column(Integer, nullable=False)
+    title = Column(String(200), nullable=False)
+    reason = Column(Text, nullable=False)
+    accepted_at = Column(DateTime, nullable=False)
+    digest = Column(String(64), nullable=False)
+    snapshot = Column(JSON, nullable=False)
+    __table_args__ = (
+        UniqueConstraint("project_id", "version", name="uq_project_cost_baseline_version"),
+        CheckConstraint("version >= 1", name="ck_project_cost_baseline_version"),
+    )

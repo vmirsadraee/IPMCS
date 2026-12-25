@@ -24,3 +24,8 @@
 .project-details-page .resource-warning, .project-details-page .resource-success { padding:9px 12px; border:1px solid #f1d3a9; border-radius:6px; color:#92400e; background:#fffbeb; }
 .project-details-page .resource-success { color:#166534; border-color:#a7f3d0; background:#ecfdf5; }
 .project-details-page .resource-voided { color:#92400e; }
+.project-details-page .resource-budget-preview { border:1px solid #dbe3eb; padding:12px; border-radius:8px; margin:12px 0; }
+.project-details-page .resource-budget-preview h3 { margin-top:0; }
+.project-details-page .resource-budget-preview details { margin-top:10px; }
+.project-details-page .resource-form .resource-budget-check { display:flex; flex:1 1 270px; align-items:center; gap:8px; }
+.project-details-page .resource-form .resource-budget-check input { width:auto; flex:none; }

@@ -17,7 +17,7 @@ from models import (
     TaskExecutionBaseline,
     ProjectScheduleBaseline,
     TaskExecutionConstraint,
-    ProjectResource, ProjectResourceSettings,
+    ProjectResource, ProjectResourceSettings, ProjectCostBaseline,
 )
 from schemas import (
     ProjectCreate,
@@ -545,6 +545,8 @@ def delete_project(
     # destroy them through the existing project deletion workflow.
     if db.query(ProjectScheduleBaseline.id).filter_by(project_id=project_id).first():
         raise HTTPException(409, "Projects with accepted schedule baselines cannot be deleted.")
+    if db.query(ProjectCostBaseline.id).filter_by(project_id=project_id).first():
+        raise HTTPException(409, "Projects with accepted cost budgets cannot be deleted.")
     if db.query(ProjectResource.id).filter_by(project_id=project_id).first():
         raise HTTPException(409, "Projects with resource records cannot be deleted. Review resource history first.")
 

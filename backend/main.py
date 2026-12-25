@@ -8,6 +8,7 @@ from readiness_routes import router as readiness_router
 from execution_routes import router as execution_router
 from baseline_routes import router as baseline_router
 from resource_routes import router as resource_router
+from cost_budget_routes import router as cost_budget_router
 
 
 app = FastAPI(title="IPMCS API")
@@ -66,3 +67,4 @@ app.include_router(execution_router)
 
 app.include_router(baseline_router)
 app.include_router(resource_router)
+app.include_router(cost_budget_router)

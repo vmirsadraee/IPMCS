@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from database import get_db
-from models import Project, Task, ProjectResourceSettings, ProjectResource, TaskResourcePlan, TaskResourceUsage
+from models import Project, Task, ProjectResourceSettings, ProjectResource, TaskResourcePlan, TaskResourceUsage, ProjectCostBaseline
 from network_service import hierarchy
 
 
@@ -108,6 +108,18 @@ def commit(db):
         raise HTTPException(409, "Duplicate or conflicting resource record.") from exc
 
 
+def has_cost_baseline(db, project_id):
+    return db.query(ProjectCostBaseline.id).filter_by(project_id=project_id).first() is not None
+
+
+def frozen_resource(db, project_id, resource_id):
+    # Check only on catalog identity edits/deletion, not on normal reads.
+    return any(
+        any(p["resource_id"] == resource_id for p in snapshot["plans"])
+        for (snapshot,) in db.query(ProjectCostBaseline.snapshot).filter_by(project_id=project_id).yield_per(1)
+    )
+
+
 def require_settings(db, project_id):
     row = db.get(ProjectResourceSettings, project_id)
     if row is None:
@@ -165,6 +177,11 @@ def cost_fields(planned, actual):
 def resource_snapshot(project_id: int, db: Session = Depends(get_db)):
     """Bounded-query live snapshot. All costs use leaf assignment values only."""
     begin(db, project_id)
+    return load_resource_snapshot(db, project_id)
+
+
+def load_resource_snapshot(db, project_id):
+    """Read live resource data inside the caller’s existing transaction."""
     settings = db.get(ProjectResourceSettings, project_id)
     tasks = db.query(Task).filter_by(project_id=project_id).order_by(Task.id).all()
     by_id, children, order = hierarchy(tasks)
@@ -233,13 +250,19 @@ def resource_snapshot(project_id: int, db: Session = Depends(get_db)):
                        "execution_leaf": bool(not children[i] and task.progress_type != "weighted"),
                        "leaf_count": leaf_counts[i], "assigned_leaf_count": assigned,
                        "recorded_leaf_count": recorded, **cost_fields(planned, actual)})
+    assigned_resource_ids = {p.resource_id for p in assignments}
+    frozen_ids = set()
+    # Read historical plans only if a catalog resource has no current assignment.
+    if any(r.id not in assigned_resource_ids for r in catalog):
+        for (snapshot,) in db.query(ProjectCostBaseline.snapshot).filter_by(project_id=project_id).yield_per(1):
+            frozen_ids.update(p["resource_id"] for p in snapshot["plans"])
     summary = []
     for r in catalog:
         q, a, planned, actual = resource_totals[r.id]
-        summary.append({**resource_dict(r), "planned_quantity": amount_text(q, 3),
+        summary.append({**resource_dict(r), "identity_locked": r.id in assigned_resource_ids or r.id in frozen_ids, "planned_quantity": amount_text(q, 3),
                         "actual_quantity": amount_text(a, 3), **cost_fields(planned, actual)})
     return {"currency": settings.currency if settings else None,
-            "currency_locked": bool(assignments), "data_date": datetime.now(timezone.utc).date(),
+            "currency_locked": bool(assignments) or has_cost_baseline(db, project_id), "data_date": datetime.now(timezone.utc).date(),
             "resources": summary, "plans": plans,
             "cells": result, "summary": {
                 **cost_fields(project_totals[0], project_totals[1]), "leaf_count": project_leaf_count,
@@ -254,8 +277,9 @@ def save_settings(project_id: int, payload: SettingsInput, db: Session = Depends
     if row is None:
         db.add(ProjectResourceSettings(project_id=project_id, currency=payload.currency))
     elif row.currency != payload.currency:
-        if db.query(TaskResourcePlan.id).join(ProjectResource).filter(ProjectResource.project_id == project_id).first():
-            raise HTTPException(409, "Currency cannot change after cost assignments exist.")
+        if (has_cost_baseline(db, project_id) or
+                db.query(TaskResourcePlan.id).join(ProjectResource).filter(ProjectResource.project_id == project_id).first()):
+            raise HTTPException(409, "Currency cannot change while cost assignments or accepted budgets exist.")
         row.currency = payload.currency
     commit(db)
     return {"currency": payload.currency}
@@ -275,10 +299,10 @@ def create_resource(project_id: int, payload: ResourceInput, db: Session = Depen
 def edit_resource(project_id: int, resource_id: int, payload: ResourceInput, db: Session = Depends(get_db)):
     begin(db, project_id, True)
     row = resource(db, project_id, resource_id)
-    if db.query(TaskResourcePlan.id).filter_by(resource_id=row.id).first() and any(
-        getattr(row, key) != getattr(payload, key) for key in ("code", "unit", "category")
+    if any(getattr(row, key) != getattr(payload, key) for key in ("code", "unit", "category")) and (
+        db.query(TaskResourcePlan.id).filter_by(resource_id=row.id).first() or frozen_resource(db, project_id, row.id)
     ):
-        raise HTTPException(409, "Assigned resource code, unit and category are fixed.")
+        raise HTTPException(409, "Assigned or budgeted resource code, unit and category are fixed.")
     for key, value in payload.model_dump().items():
         setattr(row, key, value)
     commit(db)
@@ -291,6 +315,8 @@ def delete_resource(project_id: int, resource_id: int, db: Session = Depends(get
     row = resource(db, project_id, resource_id)
     if db.query(TaskResourcePlan.id).filter_by(resource_id=row.id).first():
         raise HTTPException(409, "Remove unused allocations before deleting a resource.")
+    if frozen_resource(db, project_id, row.id):
+        raise HTTPException(409, "Resources in accepted budgets cannot be deleted.")
     db.delete(row)
     commit(db)
     return {"deleted": resource_id}
