@@ -1,19 +1,45 @@
+name: ipmcs
+
 services:
-  db:
-    image: postgres:16
-    container_name: ipmcs-db
+  backend:
+    build:
+      context: ./backend
+    image: ipmcs-backend:pilot
     restart: unless-stopped
 
     environment:
-      POSTGRES_DB: ipmcs
-      POSTGRES_USER: ipmcs
-      POSTGRES_PASSWORD: ipmcs_dev_password
-
-    ports:
-      - "5432:5432"
+      IPMCS_DB_PATH: /data/ipmcs.db
+      IPMCS_ALLOWED_ORIGINS: "${IPMCS_ALLOWED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}"
+      IPMCS_SECURE_COOKIE: "${IPMCS_SECURE_COOKIE:-0}"
 
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ipmcs_data:/data
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+    image: ipmcs-frontend:pilot
+    restart: unless-stopped
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    ports:
+      - "127.0.0.1:8080:80"
 
 volumes:
-  postgres_data:
+  ipmcs_data:
+    external: true
+    name: ipmcs_ipmcs_data

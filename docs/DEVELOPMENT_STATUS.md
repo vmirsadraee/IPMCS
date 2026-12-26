@@ -1770,3 +1770,52 @@ Limitations: some pre-existing Python deprecation warnings, the six
 frontend lint warnings, and existing scheduling/legacy date behavior
 are intentionally unchanged. No complete visual comparison across
 all devices or exhaustive regression test was performed.
+
+## 15. Docker Local Pilot --- 2026-12-26
+
+Branch: deployment/docker.
+
+Implemented:
+
+- Backend and frontend Dockerfiles and build exclusions.
+- Multi-stage React production build served by Nginx.
+- Internal API reverse proxy.
+- Non-root backend execution with UID/GID 10001.
+- Database validation before API startup.
+- External persistent SQLite volume.
+- Backend health check and frontend startup dependency.
+- Local-only access through port 8080.
+
+Verified by the user:
+
+- Both Docker images built successfully.
+- Initial backend automated suite: 47 tests passed.
+- Database integrity and schema validation passed.
+- Eight manual application checks passed.
+- Four manual persistence checks passed.
+- Container removal and recreation preserved stored data.
+- Original local database was not replaced.
+
+No application feature or database migration was introduced.
+
+See docs/DOCKER_DEPLOYMENT.md for operational instructions.
+
+Remaining work:
+
+- Final release regression checks.
+- Review, commit and push Docker deployment files.
+- Public server configuration, HTTPS and secure cookies.
+- Off-server backup and recovery verification.
+- Controlled online pilot acceptance.
+
+### Docker final verification
+
+- All 67 automated release tests passed.
+- Production build passed with zero lint errors.
+- Docker backup and external export passed.
+- Independent recovery and integrity checks passed.
+- Original and active databases were preserved.
+- Application remained healthy throughout the procedure.
+
+Local Docker pilot validation is complete.
+Git publication and public deployment remain separate steps.
