@@ -1717,7 +1717,8 @@ class APIRegressionTests(unittest.TestCase):
         today = datetime.now(timezone.utc).date()
         start = today - timedelta(days=14)
         day = lambda n: date_from_working_day_offset(start, n).isoformat()
-        future = (today + timedelta(days=10)).isoformat()
+        # The baseline requires working dates, even when ten days ahead is Friday.
+        future = date_from_working_day_offset(today + timedelta(days=10), 0).isoformat()
         pid = self.request("POST", "/api/projects", {
             "code": "V-ROLLUP", "name": "Variance", "start_date": start.isoformat(),
         })["id"]

@@ -96,8 +96,8 @@ def main():
     if not selected.is_file():
         parser.error("Database does not exist. Use database_admin.py status or init first.")
     inspector = inspect(engine)
-    if not {"user_accounts", "user_sessions", "project_memberships", "account_audit_events"} <= set(inspector.get_table_names()) or \
-       not {"role", "is_active"} <= {col["name"] for col in inspector.get_columns("user_accounts")}:
+    if not {"user_accounts", "user_sessions", "project_memberships", "account_audit_events", "user_identities", "user_subscriptions"} <= set(inspector.get_table_names()) or \
+       not {"role", "is_active", "email", "email_verified_at", "created_at"} <= {col["name"] for col in inspector.get_columns("user_accounts")}:
         parser.error("Run python -m alembic upgrade head first.")
     try:
         if args.action == "list-users":

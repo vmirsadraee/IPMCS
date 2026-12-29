@@ -16,6 +16,7 @@ from auth_routes import Principal, normalize_username, password_hash, require_us
 from database import get_db
 from models import AccountAuditEvent, Project, ProjectMembership, UserAccount, UserSession
 from account_audit import event_data, record_event
+from subscription_service import assign_initial_subscription
 
 router = APIRouter(prefix="/api/user-management", tags=["user management"])
 GRANTABLE = {"manager", "member", "editor", "viewer"}
@@ -190,7 +191,7 @@ def create_member(payload: AccountInput, request: Request, db: Session = Depends
         raise HTTPException(409, "Username already exists.")
     row = UserAccount(username=username, display_name=display_name, password_hash=digest, role="member", is_active=True)
     db.add(row)
-    db.flush()
+    assign_initial_subscription(db, row)
     record_event(db, actor=user.username, action="account_created", target=row.username, current="member")
     result = account_data(row)
     db.commit()

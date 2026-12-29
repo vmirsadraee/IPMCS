@@ -16,6 +16,7 @@ from sqlalchemy import (
     text,
 )
 from datetime import datetime
+import time
 
 from database import Base
 
@@ -897,9 +898,48 @@ class UserAccount(Base):
     locked_until = Column(BigInteger, nullable=False, default=0, server_default=text("0"))
     role = Column(String(20), nullable=False, default="member", server_default=text("'member'"))
     is_active = Column(Boolean, nullable=False, default=True, server_default=text("1"))
+    # Nullable for existing accounts whose email/creation time is unknown.
+    email = Column(String(254, collation="NOCASE"), nullable=True, unique=True, index=True)
+    email_verified_at = Column(BigInteger, nullable=True)
+    created_at = Column(BigInteger, nullable=True, default=lambda: int(time.time()))
 
     __table_args__ = (
         CheckConstraint("role IN ('administrator','member')", name="ck_user_account_role"),
+    )
+
+
+class UserIdentity(Base):
+    """External identity; never store provider passwords or access tokens here."""
+    __tablename__ = "user_identities"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("user_accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(20), nullable=False)
+    issuer = Column(String(255), nullable=False)
+    subject = Column(String(255), nullable=False)
+    created_at = Column(BigInteger, nullable=False, default=lambda: int(time.time()))
+
+    __table_args__ = (
+        UniqueConstraint("issuer", "subject", name="uq_user_identity_issuer_subject"),
+        CheckConstraint("provider IN ('google','apple','microsoft')", name="ck_user_identity_provider"),
+    )
+
+
+class UserSubscription(Base):
+    """Current entitlement, independent of global role and project membership."""
+    __tablename__ = "user_subscriptions"
+
+    user_id = Column(Integer, ForeignKey("user_accounts.id", ondelete="CASCADE"), primary_key=True)
+    plan = Column(String(20), nullable=False)
+    starts_at = Column(BigInteger, nullable=False)
+    expires_at = Column(BigInteger, nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "(plan = 'permanent' AND expires_at IS NULL) OR "
+            "(plan = 'trial' AND expires_at IS NOT NULL AND expires_at > starts_at)",
+            name="ck_user_subscription_period",
+        ),
     )
 
 

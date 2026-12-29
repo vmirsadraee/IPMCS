@@ -13,8 +13,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 
 from database import SessionLocal
-from models import UserAccount, UserSession
+from models import UserAccount, UserSession, UserSubscription
 from account_audit import record_event
+from subscription_service import assign_initial_subscription, subscription_access_condition, subscription_allows_access
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 COOKIE = "ipmcs_session"
@@ -85,9 +86,12 @@ def create_account(username: str, display_name: str, password: str, *, reset: bo
         else:
             if user is not None:
                 raise ValueError("User already exists; use reset-password if needed.")
-            db.add(UserAccount(username=username, display_name=display_name, password_hash=hashed, role=role))
+            user = UserAccount(username=username, display_name=display_name, password_hash=hashed, role=role)
+            db.add(user)
             record_event(db, actor="local CLI", action="account_created", target=username, current=role)
         try:
+            if not reset:
+                assign_initial_subscription(db, user)
             db.commit()
         except IntegrityError as exc:
             db.rollback()
@@ -127,11 +131,13 @@ def require_user(request: Request) -> Principal:
     if not re.fullmatch(r"[A-Za-z0-9_-]{43}", token):
         raise HTTPException(401, "Authentication required.")
     # Keep session lookup in its own short read transaction, independent of domain writes.
+    now = int(time.time())
     with SessionLocal() as db:
         user = db.scalar(
             select(UserAccount).join(UserSession, UserSession.user_id == UserAccount.id)
-            .where(UserSession.token_hash == token_hash(token), UserSession.expires_at > int(time.time()),
-                   UserAccount.is_active.is_(True))
+            .join(UserSubscription, UserSubscription.user_id == UserAccount.id)
+            .where(UserSession.token_hash == token_hash(token), UserSession.expires_at > now,
+                   UserAccount.is_active.is_(True), subscription_access_condition(now))
         )
         if user is None:
             raise HTTPException(401, "Authentication required.")
@@ -145,11 +151,14 @@ def require_user(request: Request) -> Principal:
 
 def require_current_session(db, request: Request, user: Principal):
     """Revalidate inside a protected transaction after waiting for its lock."""
+    now = int(time.time())
     account_id = db.scalar(
         select(UserSession.user_id).join(UserAccount, UserAccount.id == UserSession.user_id)
+        .join(UserSubscription, UserSubscription.user_id == UserAccount.id)
         .where(UserSession.token_hash == token_hash(request.cookies.get(COOKIE, "")),
-               UserSession.user_id == user.id, UserSession.expires_at > int(time.time()),
-               UserAccount.is_active.is_(True), UserAccount.role == user.role)
+               UserSession.user_id == user.id, UserSession.expires_at > now,
+               UserAccount.is_active.is_(True), UserAccount.role == user.role,
+               subscription_access_condition(now))
     )
     if account_id is None:
         raise HTTPException(401, "Authentication required.")
@@ -183,6 +192,8 @@ def login(credentials: Credentials, request: Request, response: Response):
                     user.locked_until = now + LOCK_SECONDS
                 db.commit()
             raise HTTPException(401, "Invalid username or password.")
+        if not subscription_allows_access(db, user.id, now=now):
+            raise HTTPException(403, "Account access has expired or is not enabled.")
         user.failed_attempts = 0
         user.locked_until = 0
         # One active session per identity. Other users' sessions are untouched.
