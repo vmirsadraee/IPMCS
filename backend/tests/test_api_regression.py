@@ -73,7 +73,10 @@ class APIRegressionTests(unittest.TestCase):
         from io import BytesIO
         from openpyxl import load_workbook
         from models import ProjectScheduleBaseline, ProjectCostBaseline
-        start = datetime.now(timezone.utc).date() - timedelta(days=20)
+        from calendar_service import date_from_working_day_offset
+        start = date_from_working_day_offset(
+            datetime.now(timezone.utc).date() - timedelta(days=20), 0
+        )
         pid = self.request("POST", "/api/projects", {
             "code": "REPORT", "name": "=1+1", "start_date": start.isoformat(),
         })["id"]

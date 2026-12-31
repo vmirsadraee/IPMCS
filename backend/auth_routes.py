@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from database import SessionLocal
 from models import UserAccount, UserSession, UserSubscription
 from account_audit import record_event
+from registration_email import normalize_email
 from subscription_service import assign_initial_subscription, subscription_access_condition, subscription_allows_access
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
@@ -165,7 +166,8 @@ def require_current_session(db, request: Request, user: Principal):
 
 
 class Credentials(BaseModel):
-    username: str = Field(max_length=64)
+    # Retain the username JSON field for existing clients; it also accepts a verified email.
+    username: str = Field(max_length=254)
     password: str = Field(max_length=256)
 
 
@@ -173,14 +175,18 @@ class Credentials(BaseModel):
 def login(credentials: Credentials, request: Request, response: Response):
     protect_origin(request)
     try:
-        username = normalize_username(credentials.username)
+        if "@" in credentials.username:
+            email = normalize_email(credentials.username)
+            match = (UserAccount.email == email) & UserAccount.email_verified_at.is_not(None)
+        else:
+            match = UserAccount.username == normalize_username(credentials.username)
     except ValueError:
-        username = ""
+        match = UserAccount.username == ""
     now = int(time.time())
     with SessionLocal() as db:
         # Serialize failure counters and session creation against other logins/resets.
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
-        user = db.scalar(select(UserAccount).where(UserAccount.username == username))
+        user = db.scalar(select(UserAccount).where(match))
         if user is not None and user.is_active and user.locked_until > now:
             raise HTTPException(429, "Too many failed attempts. Try again shortly.")
         verified = password_matches(credentials.password, user.password_hash if user else None)

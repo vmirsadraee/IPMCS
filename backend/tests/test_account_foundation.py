@@ -11,7 +11,7 @@ import unittest
 BACKEND = Path(__file__).resolve().parents[1]
 SECRET = "synthetic-foundation-secret"
 OLD_HEAD = "35e9c7a2d8b1"
-NEW_HEAD = "9b7e4c2a61d0"
+NEW_HEAD = "2c8e1a95f7b3"
 
 
 class AccountFoundationTests(unittest.TestCase):

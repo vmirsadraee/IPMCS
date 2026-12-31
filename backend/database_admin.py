@@ -185,6 +185,9 @@ def restore_copy(source, destination):
             sessions = 0
             if "user_sessions" in tables:
                 sessions = db.execute("DELETE FROM user_sessions").rowcount
+            # A restored backup must not reactivate an already-used mailbox proof.
+            if "pending_registrations" in tables:
+                db.execute("DELETE FROM pending_registrations")
             db.commit()
         info = inspect_database(stage)
         require_snapshot(info, require_fk=True)

@@ -943,6 +943,28 @@ class UserSubscription(Base):
     )
 
 
+class PendingRegistration(Base):
+    """Mailbox proof only; no name, password or user account before confirmation."""
+    __tablename__ = "pending_registrations"
+
+    email = Column(String(254, collation="NOCASE"), primary_key=True)
+    token_hash = Column(String(64), nullable=False, unique=True)
+    requested_at = Column(BigInteger, nullable=False)
+    expires_at = Column(BigInteger, nullable=False, index=True)
+
+    __table_args__ = (
+        CheckConstraint("expires_at > requested_at", name="ck_pending_registration_period"),
+    )
+
+
+class RegistrationMailAttempt(Base):
+    """Short-lived service-wide send budget. No mailbox, token or IP in this log."""
+    __tablename__ = "registration_mail_attempts"
+
+    id = Column(Integer, primary_key=True)
+    requested_at = Column(BigInteger, nullable=False, index=True)
+
+
 class UserSession(Base):
     __tablename__ = "user_sessions"
 
