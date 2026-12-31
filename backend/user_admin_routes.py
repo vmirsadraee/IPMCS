@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from access_service import begin_transaction, require_project_permission
 from auth_routes import Principal, normalize_username, password_hash, require_user, require_current_session, ProfileInput
 from database import get_db
-from models import AccountAuditEvent, Project, ProjectMembership, UserAccount, UserSession
+from models import AccountAuditEvent, Project, ProjectMembership, PersonalDemoProject, UserAccount, UserSession
 from account_audit import event_data, record_event
 from subscription_service import assign_initial_subscription
 
@@ -88,6 +88,8 @@ def management_scope(db, request, user, project_id, *, write=False):
     level = require_project_permission(db, user, project_id, "manage")
     if db.get(Project, project_id) is None:
         raise HTTPException(404, "Record not found.")
+    if write and db.scalar(select(PersonalDemoProject.project_id).where(PersonalDemoProject.project_id == project_id)) is not None:
+        raise HTTPException(403, "Personal example memberships cannot be changed.")
     return level
 
 
@@ -238,9 +240,10 @@ def list_members(project_id: int, request: Request, db: Session = Depends(get_db
                       .join(UserAccount, UserAccount.id == ProjectMembership.user_id)
                       .where(ProjectMembership.project_id == project_id)
                       .order_by(UserAccount.username))
-    return {"grantable": sorted(GRANTABLE if user.administrator else DELEGATED),
+    personal = db.scalar(select(PersonalDemoProject.project_id).where(PersonalDemoProject.project_id == project_id)) is not None
+    return {"grantable": [] if personal else sorted(GRANTABLE if user.administrator else DELEGATED),
             "members": [{**account_data(account), "access_level": row.access_level,
-                         "can_change": account.role == "member" and row.access_level != "owner"
+                         "can_change": not personal and account.role == "member" and row.access_level != "owner"
                          and (user.administrator or row.access_level in DELEGATED)}
                         for row, account in rows]}
 

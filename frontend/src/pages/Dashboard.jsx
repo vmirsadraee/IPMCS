@@ -2,6 +2,7 @@ import { apiFetch } from "../context/authContext.js";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useLanguage } from "../context/LanguageContext";
+import PersonalDemo from "../components/PersonalDemo";
 import { SCHEDULE_API, readScheduleResponse, progressIssue } from "./project-details/utils";
 import { formatDecimal, selectedProject, visibleProjects } from "./project-details/workspaceModel";
 
@@ -113,6 +114,7 @@ export default function Dashboard(){
       <div className="project-details-actions"><button type="button" className="secondary-button" onClick={reload}>{t("workspaceRefreshDashboard")}</button>
       <Link to="/projects" className="primary-button">{t("workspaceAllProjects")} <span aria-hidden="true">›</span></Link></div>
     </div>
+    <PersonalDemo onChange={reload}/>
     {error?<div className="workspace-panel"><p role="alert" className="workspace-warning">{t("backendError")}: {error}</p>
       <button className="secondary-button" type="button" onClick={reload}>{t("workspaceRetry")}</button></div>:
       !data?<p role="status" className="projects-message">{t("loadingProjects")}</p>:<>

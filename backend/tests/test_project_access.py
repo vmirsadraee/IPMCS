@@ -111,8 +111,12 @@ class ProjectAccessTests(unittest.TestCase):
                 keys=re.findall(r"\{([^}]+)\}",path)
                 if not keys or not path.startswith("/api/") or path.startswith("/api/user-management/"):
                     continue
-                self.assertTrue(all(k in foreign for k in keys),(path,keys))
-                url=path.format(**foreign)
+                # The personal-demo route uses an opaque instance identifier,
+                # not a project ID. Its real cross-account instance test lives
+                # in test_personal_demo; also check unknown IDs here.
+                params = dict(foreign, instance_id="f" * 32)
+                self.assertTrue(all(k in params for k in keys),(path,keys))
+                url=path.format(**params)
                 for method in methods:
                     if method not in {"get","post","put","delete","patch"}:
                         continue

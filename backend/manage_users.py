@@ -14,7 +14,7 @@ from sqlalchemy import inspect, select
 from auth_routes import create_account, normalize_username
 from database import engine, SessionLocal
 from access_service import begin_transaction
-from models import Project, ProjectMembership, UserAccount
+from models import Project, ProjectMembership, PersonalDemoProject, UserAccount
 from account_audit import record_event
 
 
@@ -33,6 +33,8 @@ def change_membership(username: str, project_code: str, *, revoke: bool = False,
             raise ValueError("Administrators already have access to all projects.")
         if project is None:
             raise ValueError("Project does not exist.")
+        if db.scalar(select(PersonalDemoProject.project_id).where(PersonalDemoProject.project_id == project.id)) is not None:
+            raise ValueError("Personal example memberships cannot be changed.")
         row = db.get(ProjectMembership, (project.id, user.id))
         if revoke:
             if row is not None and row.access_level == "owner":

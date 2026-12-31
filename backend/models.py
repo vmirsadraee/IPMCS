@@ -1019,3 +1019,14 @@ class AccountAuditEvent(Base):
     project_code = Column(String(50), nullable=True)
     previous = Column(String(20), nullable=True)
     current = Column(String(20), nullable=True)
+
+
+class PersonalDemoProject(Base):
+    """Explicit server-created provenance; never inferred from a project code/name."""
+    __tablename__ = "personal_demo_projects"
+
+    user_id = Column(Integer, ForeignKey("user_accounts.id", ondelete="RESTRICT"), primary_key=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False, unique=True)
+    instance_id = Column(String(32), nullable=False, unique=True)
+    template_digest = Column(String(64), nullable=False)
+    created_at = Column(BigInteger, nullable=False)

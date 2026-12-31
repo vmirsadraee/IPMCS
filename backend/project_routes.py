@@ -1,14 +1,14 @@
 from access_service import (begin_transaction, visible_projects, project_level, grant_owner)
 from auth_routes import Principal, require_user
 from datetime import datetime, timezone
-from sqlalchemy import func
+from sqlalchemy import func, select
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from database import get_db
 from models import (
-    Project, ProjectMembership,
+    Project, ProjectMembership, PersonalDemoProject,
     Task,
     TaskQuantity,
     TaskQuantityHistory,
@@ -554,6 +554,9 @@ def delete_project(
             status_code=404,
             detail="Project not found",
         )
+
+    if db.scalar(select(PersonalDemoProject.project_id).where(PersonalDemoProject.project_id == project_id)) is not None:
+        raise HTTPException(409, "Use the personal example removal action.")
 
     # Accepted project baselines are historical records. Do not silently
     # destroy them through the existing project deletion workflow.
