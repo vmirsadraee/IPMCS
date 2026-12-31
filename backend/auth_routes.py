@@ -24,6 +24,7 @@ SESSION_SECONDS = 12 * 60 * 60
 LOCK_SECONDS = 60
 MAX_FAILURES = 5
 ROUNDS = 600_000
+EXTERNAL_ONLY_PASSWORD = 'external-only'
 ALLOWED_ORIGINS = [
     "http://localhost:5173", "http://127.0.0.1:5173",
     "http://localhost:4173", "http://127.0.0.1:4173",
@@ -47,15 +48,18 @@ def password_hash(password: str) -> str:
 
 
 def password_matches(password: str, stored: str | None) -> bool:
-    # Do comparable hashing even for unknown accounts.
-    if stored is None:
+    # Unknown accounts and external-only accounts cannot authenticate by
+    # password; perform comparable hashing without accepting the dummy digest.
+    unavailable = stored is None or stored == EXTERNAL_ONLY_PASSWORD
+    if unavailable:
         stored = f"pbkdf2_sha256${ROUNDS}${'00' * 16}${'00' * 32}"
     try:
         algorithm, rounds, salt, digest = stored.split("$")
         if algorithm != "pbkdf2_sha256" or int(rounds) != ROUNDS:
             return False
         computed = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(rounds))
-        return hmac.compare_digest(computed, bytes.fromhex(digest))
+        matched = hmac.compare_digest(computed, bytes.fromhex(digest))
+        return matched and not unavailable
     except (ValueError, TypeError):
         return False
 
@@ -165,6 +169,23 @@ def require_current_session(db, request: Request, user: Principal):
         raise HTTPException(401, "Authentication required.")
 
 
+def rotate_session(db, user, now, previous_session_hash=None):
+    """Issue the same opaque session for either supported sign-in method."""
+    db.execute(delete(UserSession).where(
+        (UserSession.expires_at <= now) | (UserSession.user_id == user.id)))
+    if previous_session_hash:
+        db.execute(delete(UserSession).where(UserSession.token_hash == previous_session_hash))
+    token = secrets.token_urlsafe(32)
+    db.add(UserSession(token_hash=token_hash(token), user_id=user.id, expires_at=now + SESSION_SECONDS))
+    return token
+
+
+def set_session_cookie(response, token):
+    response.headers["Cache-Control"] = "no-store"
+    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
+                        secure=SECURE_COOKIE, samesite="strict", path="/api")
+
+
 class Credentials(BaseModel):
     # Retain the username JSON field for existing clients; it also accepts a verified email.
     username: str = Field(max_length=254)
@@ -187,11 +208,12 @@ def login(credentials: Credentials, request: Request, response: Response):
         # Serialize failure counters and session creation against other logins/resets.
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
         user = db.scalar(select(UserAccount).where(match))
-        if user is not None and user.is_active and user.locked_until > now:
+        password_enabled = user is not None and user.password_hash != EXTERNAL_ONLY_PASSWORD
+        if password_enabled and user.is_active and user.locked_until > now:
             raise HTTPException(429, "Too many failed attempts. Try again shortly.")
         verified = password_matches(credentials.password, user.password_hash if user else None)
         if not verified or user is None or not user.is_active:
-            if user is not None and user.is_active:
+            if password_enabled and user.is_active:
                 user.failed_attempts += 1
                 if user.failed_attempts >= MAX_FAILURES:
                     user.failed_attempts = 0
@@ -202,20 +224,11 @@ def login(credentials: Credentials, request: Request, response: Response):
             raise HTTPException(403, "Account access has expired or is not enabled.")
         user.failed_attempts = 0
         user.locked_until = 0
-        # One active session per identity. Other users' sessions are untouched.
-        db.execute(delete(UserSession).where(
-            (UserSession.expires_at <= now) | (UserSession.user_id == user.id)))
-        # Rotate any session carried by this browser instead of retaining it.
         old = request.cookies.get(COOKIE)
-        if old:
-            db.execute(delete(UserSession).where(UserSession.token_hash == token_hash(old)))
-        token = secrets.token_urlsafe(32)
-        db.add(UserSession(token_hash=token_hash(token), user_id=user.id, expires_at=now + SESSION_SECONDS))
+        token = rotate_session(db, user, now, token_hash(old) if old else None)
         data = identity(user)
         db.commit()
-    response.headers["Cache-Control"] = "no-store"
-    response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
-                        secure=SECURE_COOKIE, samesite="strict", path="/api")
+    set_session_cookie(response, token)
     return data
 
 
@@ -276,6 +289,8 @@ def change_own_password(payload: OwnPasswordInput, request: Request, response: R
         require_current_session(db, request, user)
         row = db.get(UserAccount, user.id)
         now = int(time.time())
+        if row.password_hash == EXTERNAL_ONLY_PASSWORD:
+            raise HTTPException(403, "This account has no local password.")
         if row.locked_until > now:
             raise HTTPException(429, "Too many failed attempts. Try again shortly.")
         if not password_matches(current, row.password_hash):

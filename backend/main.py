@@ -13,6 +13,7 @@ from resource_routes import router as resource_router
 from cost_budget_routes import router as cost_budget_router
 from auth_routes import router as auth_router, ALLOWED_ORIGINS
 from registration_routes import router as registration_router
+from google_routes import router as google_router
 from access_service import authorize_domain
 from user_admin_routes import router as user_admin_router
 from report_routes import router as report_router
@@ -94,5 +95,6 @@ app.include_router(report_router, dependencies=[Depends(authorize_domain)])
 
 app.include_router(auth_router)
 app.include_router(registration_router)
+app.include_router(google_router)
 
 app.include_router(user_admin_router)

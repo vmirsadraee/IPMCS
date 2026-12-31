@@ -965,6 +965,23 @@ class RegistrationMailAttempt(Base):
     requested_at = Column(BigInteger, nullable=False, index=True)
 
 
+class GoogleOAuthFlow(Base):
+    """Short-lived, one-use browser-bound Google authorization transaction."""
+    __tablename__ = "google_oauth_flows"
+
+    state_hash = Column(String(64), primary_key=True)
+    browser_hash = Column(String(64), nullable=False, unique=True)
+    nonce_hash = Column(String(64), nullable=False)
+    code_verifier = Column(String(128), nullable=False)
+    previous_session_hash = Column(String(64), nullable=True)
+    requested_at = Column(BigInteger, nullable=False)
+    expires_at = Column(BigInteger, nullable=False, index=True)
+
+    __table_args__ = (
+        CheckConstraint("expires_at > requested_at", name="ck_google_oauth_flow_period"),
+    )
+
+
 class UserSession(Base):
     __tablename__ = "user_sessions"
 

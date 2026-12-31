@@ -188,6 +188,8 @@ def restore_copy(source, destination):
             # A restored backup must not reactivate an already-used mailbox proof.
             if "pending_registrations" in tables:
                 db.execute("DELETE FROM pending_registrations")
+            if "google_oauth_flows" in tables:
+                db.execute("DELETE FROM google_oauth_flows")
             db.commit()
         info = inspect_database(stage)
         require_snapshot(info, require_fk=True)

@@ -9,3 +9,5 @@ persiantools==6.3.0
 alembic==1.20.1
 openpyxl==3.1.5
 httpx2==2.18.2
+google-auth==2.63.7
+requests==2.34.2
