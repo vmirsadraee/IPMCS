@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Depends, Request
+from fastapi import FastAPI, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,8 +12,8 @@ from baseline_routes import router as baseline_router
 from resource_routes import router as resource_router
 from cost_budget_routes import router as cost_budget_router
 from auth_routes import router as auth_router, ALLOWED_ORIGINS
-from registration_routes import router as registration_router
-from google_routes import router as google_router
+from registration_routes import router as registration_router, require_registration
+from google_routes import router as google_router, require_google
 from access_service import authorize_domain
 from user_admin_routes import router as user_admin_router
 from report_routes import router as report_router
@@ -92,6 +92,22 @@ app.include_router(baseline_router, dependencies=[Depends(authorize_domain)])
 app.include_router(resource_router, dependencies=[Depends(authorize_domain)])
 app.include_router(cost_budget_router, dependencies=[Depends(authorize_domain)])
 app.include_router(report_router, dependencies=[Depends(authorize_domain)])
+
+@app.get("/api/auth/options")
+def auth_options():
+    # Public, non-sensitive capability discovery. Configuration validation is
+    # shared with the actual enrollment routes; no secrets or user data are returned.
+    def configured(check):
+        try:
+            check()
+            return True
+        except HTTPException:
+            return False
+    return {
+        "email_registration": configured(require_registration),
+        "google_signin": configured(require_google),
+    }
+
 
 app.include_router(auth_router)
 app.include_router(registration_router)

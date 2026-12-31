@@ -14,6 +14,7 @@ import "./pages/project-details/ForecastSchedule.css";
 import "./pages/project-details/CellularVariance.css";
 import "./pages/project-details/ManagementReport.css";
 import "./Workspace.css";
+import "./context/AuthEntrance.css";
 import { LanguageProvider } from "./context/LanguageContext.jsx";
 
 createRoot(document.getElementById("root")).render(
