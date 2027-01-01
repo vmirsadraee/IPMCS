@@ -41,6 +41,52 @@ private deployment configuration, never Git):
 - IPMCS_SMTP_HOST, IPMCS_SMTP_PORT, IPMCS_SMTP_MODE (starttls or ssl).
 - IPMCS_SMTP_USERNAME, IPMCS_SMTP_PASSWORD, IPMCS_SMTP_FROM.
 
+### Alternative transport: Sakoo Cloud HTTPS API
+
+SMTP remains the default when IPMCS_EMAIL_TRANSPORT is absent or set to
+`smtp`. If outbound SMTP is unavailable, the operator may explicitly select
+`sakoo_https`. No database migration, frontend change, new dependency,
+automatic retry or automatic provider fallback is introduced.
+
+For this alternative, keep registration disabled until the provider has
+verified the sender domain and real delivery has been tested. Keep the same
+HTTPS origin and secure-cookie requirements above. Set these private
+environment values (do not put real credentials in Git, shell history, logs
+or the frontend):
+
+    IPMCS_EMAIL_TRANSPORT=sakoo_https
+    IPMCS_SAKOO_FROM=noreply@notify.officeapp.ir
+    IPMCS_SAKOO_API_KEY=<domain-scoped sending-only key>
+
+The example sender is only usable after verification of that domain in the
+provider's console. Keep the website's existing DNS records; add the exact
+sender verification, SPF, DKIM and Return-Path records supplied by the provider
+for the selected sending domain. Review DMARC and do not overwrite unrelated MX
+or SPF records. The provider's sandbox may restrict external recipients, so
+confirm eligibility and plan limits before paying or enabling registration.
+
+The backend sends a single JSON request to the fixed provider host
+`api.sakoocloud.ir:443` and path `/v1/email/emails`, using normal TLS certificate
+and hostname verification. HTTP 201 is provider acceptance, not proof of
+delivery; verify the actual message, sender authentication and link in a test
+mailbox. The application does not follow redirects or log response bodies,
+recipient addresses, proof links or credentials. Provider-side messages may
+contain the short-lived proof, as with SMTP; protect the provider account,
+review its retention and tracking settings, and use sending-only credentials.
+Do not enable click tracking or rewriting of enrollment links.
+
+Check the new offline test first:
+
+    python backend/tests/test_mail_transport.py
+
+Then run the registration, account foundation, public auth options and existing
+security and release suites. The transport tests mock both SMTP and HTTPS; they
+do not contact the real provider. Verify delivery on the protected HTTPS staging
+site with a new test address before public deployment. Keep production untouched
+until all acceptance checks pass.
+
+Provider documentation: https://docs.sakoocloud.ir/email/sending-api
+
 Use a validated sender with SPF/DKIM/DMARC appropriate to the provider.
 The service applies a two-minute resend cooldown per pending email, a rolling
 100-send-attempt hourly global budget and expiration cleanup on start requests.

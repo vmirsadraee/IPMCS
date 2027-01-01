@@ -14,6 +14,7 @@ SECRET = "synthetic-registration-secret"
 ORIGIN = "https://registration.example.test"
 MAIL_ENV = {
     "IPMCS_EMAIL_REGISTRATION_ENABLED": "1",
+    "IPMCS_EMAIL_TRANSPORT": "smtp",
     "IPMCS_SMTP_HOST": "smtp.example.test",
     "IPMCS_SMTP_USERNAME": "synthetic-user",
     "IPMCS_SMTP_PASSWORD": "synthetic-smtp-secret",
@@ -121,6 +122,32 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual(login.json()["role"], "member")
         self.assertEqual(self.client.get("/api/projects").json(), [])
         self.assertEqual(self.client.get("/api/user-management/accounts").status_code, 403)
+
+    def test_https_enrollment_retains_verified_trial_policy(self):
+        from database import SessionLocal
+        from models import UserAccount, UserSubscription
+        from sqlalchemy import select
+        email = "https-registration@example.test"
+        settings = {
+            "IPMCS_EMAIL_TRANSPORT": "sakoo_https",
+            "IPMCS_SAKOO_API_KEY": "sakoo_em_synthetic_enrollment",
+            "IPMCS_SAKOO_FROM": "noreply@notify.example.test",
+            "IPMCS_SMTP_HOST": "",
+            "IPMCS_SMTP_PASSWORD": "",
+        }
+        with patch.dict(os.environ, settings):
+            self.assertEqual(self.start(email).status_code, 202)
+            address, token = self.mail[-1]
+            self.assertEqual(address, email)
+            self.assertEqual(self.complete(token).status_code, 201)
+            self.assertEqual(self.complete(token).status_code, 400)
+            with SessionLocal() as db:
+                user = db.scalar(select(UserAccount).where(UserAccount.email == email))
+                grant = db.get(UserSubscription, user.id)
+                self.assertEqual(user.role, "member")
+                self.assertEqual(grant.plan, "trial")
+                self.assertEqual(grant.expires_at - grant.starts_at, 604800)
+            self.assertEqual(self.login(email).status_code, 200)
 
     def test_expired_rotated_and_throttled_proofs(self):
         from database import SessionLocal

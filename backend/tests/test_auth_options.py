@@ -10,6 +10,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 ORIGIN = "https://options.example.test"
 EMAIL = {
     "IPMCS_EMAIL_REGISTRATION_ENABLED": "1",
+    "IPMCS_EMAIL_TRANSPORT": "smtp",
     "IPMCS_PUBLIC_ORIGIN": ORIGIN,
     "IPMCS_SMTP_HOST": "smtp.example.test",
     "IPMCS_SMTP_USERNAME": "synthetic-user",
@@ -77,6 +78,23 @@ class AuthOptionsTests(unittest.TestCase):
         with patch.dict(os.environ, {**EMAIL, **GOOGLE}), \
                 patch("registration_routes.SECURE_COOKIE", False), patch("google_routes.SECURE_COOKIE", False):
             self.options(False, False)
+
+    def test_https_option_without_smtp_and_no_secret_disclosure(self):
+        settings = {
+            **EMAIL,
+            "IPMCS_EMAIL_TRANSPORT": "sakoo_https",
+            "IPMCS_SAKOO_API_KEY": "sakoo_em_synthetic_options",
+            "IPMCS_SAKOO_FROM": "noreply@notify.example.test",
+            "IPMCS_SMTP_HOST": "",
+            "IPMCS_SMTP_PASSWORD": "",
+            "IPMCS_GOOGLE_LOGIN_ENABLED": "0",
+        }
+        with patch.dict(os.environ, settings):
+            self.options(True, False)
+            with patch.dict(os.environ, {"IPMCS_SAKOO_API_KEY": ""}):
+                self.options(False, False)
+            with patch.dict(os.environ, {"IPMCS_EMAIL_TRANSPORT": "unknown"}):
+                self.options(False, False)
 
 
 if __name__ == "__main__":
